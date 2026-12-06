@@ -76,12 +76,13 @@
     $("host").replaceChildren(...out);
   }
 
-  const barClass = (r) => (r === null ? "" : r >= 0.995 ? "ok" : r >= 0.9 ? "warn" : "bad");
+  const barClass = (b) => (b === null ? "" : { up: "ok", partial: "warn", down: "bad" }[b.level] || "");
+  const barTitle = (b) => (b === null ? "no data" : b.failed ? `${b.failed} of ${b.checks} checks failed` : `${b.checks} checks, all passed`);
   function barRow(label, values, pct, spanLabel) {
     const row = h("div", "bar-row");
     const bar = h("div", "bar", null, { role: "img", "aria-label": `${spanLabel} uptime ${pct != null ? pct + "%" : "no data"}` });
     values.forEach((r, i) => {
-      const seg = h("i", barClass(r), null, { title: r === null ? "no data" : `${nf.format(r * 100)}% up` });
+      const seg = h("i", barClass(r), null, { title: barTitle(r) });
       seg.dataset.i = i;
       bar.append(seg);
     });
@@ -102,8 +103,10 @@
       const word = { up: "Operational", down: "Down", unknown: "No recent data" }[s.state];
       const badge = h("span", "badge num");
       badge.append(h("b", "", word));
-      if (s.latency_ms != null) badge.append(` · ${Math.round(s.latency_ms)} ms`);
-      else if (s.error) badge.append(` · ${s.error}`);
+      if (s.state === "down") {
+        if (s.error) badge.append(` · ${s.error}`);
+        if (s.down_since) badge.append(` · since ${new Date(s.down_since * 1000).toLocaleString()}`);
+      } else if (s.latency_ms != null) badge.append(` · ${Math.round(s.latency_ms)} ms`);
       head.append(name, badge);
       card.append(head);
       if (s.description) card.append(h("p", "desc", s.description));

@@ -31,6 +31,18 @@ def public_error(error: str) -> str:
     return GENERIC_ERROR
 
 
+def bar(bucket: tuple[int, int] | None) -> dict[str, Any] | None:
+    """One segment of an uptime bar: "up" with no failed check, "down" when at least half failed.
+
+    Failed checks are already confirmed by a retry, so a single one is a real (short) outage.
+    """
+    if bucket is None:
+        return None
+    checks, failed = bucket
+    level = "up" if not failed else "down" if 2 * failed >= checks else "partial"
+    return {"checks": checks, "failed": failed, "level": level}
+
+
 def _round_to(value: object, step: int) -> int | None:
     if not isinstance(value, int | float):
         return None
@@ -208,23 +220,34 @@ class StatusBuilder:
 
     def _service(self, svc: Any, now: float, admin: bool = False) -> dict[str, Any]:
         last = self._store.latest(svc.id)
-        if last is None or now - last.ts > max(3 * self._interval, 120):
+        # Checks closer together than this are continuous coverage; a longer silence means the
+        # status server itself was not running, and the result is too old to show as current.
+        max_gap = max(3 * self._interval, 120)
+        if last is None or now - last.ts > max_gap:
             state = "unknown"
+        elif last.ok:
+            state = "up"
         else:
-            state = "up" if last.ok else "down"
+            state = "down"
         return {
             "id": svc.id,
             "name": svc.name,
             "description": svc.description,
             "link": svc.link,
             "state": state,
-            "latency_ms": round(last.latency_ms, 1) if last and last.latency_ms is not None else None,
+            # A 502 from nginx can come back in 10 ms; that number says nothing about the service.
+            "latency_ms": round(last.latency_ms, 1)
+            if last and last.ok and last.latency_ms is not None
+            else None,
             "error": (last.error if admin else public_error(last.error)) if last and not last.ok else "",
+            "down_since": self._store.failing_since(svc.id) if state == "down" else None,
             "checked_at": last.ts if last else None,
             "avg_latency_ms_24h": self._store.avg_latency(svc.id, now, DAY),
             "uptime_24h": self._store.uptime_pct(svc.id, now, DAY),
             "uptime_7d": self._store.uptime_pct(svc.id, now, 7 * DAY),
-            "bars_24h": self._store.buckets(svc.id, now, DAY, HOURLY_BUCKETS),
-            "bars_7d": self._store.buckets(svc.id, now, 7 * DAY, WEEK_BUCKETS),
+            "no_data_s_24h": self._store.no_data_seconds(svc.id, now, DAY, max_gap),
+            "no_data_s_7d": self._store.no_data_seconds(svc.id, now, 7 * DAY, max_gap),
+            "bars_24h": [bar(b) for b in self._store.buckets(svc.id, now, DAY, HOURLY_BUCKETS)],
+            "bars_7d": [bar(b) for b in self._store.buckets(svc.id, now, 7 * DAY, WEEK_BUCKETS)],
             "metrics": self._checker.metric_values(svc.id),
         }

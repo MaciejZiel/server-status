@@ -63,8 +63,8 @@ class Store:
             ).fetchone()
         return CheckRow(row[0], bool(row[1]), row[2], row[3]) if row else None
 
-    def buckets(self, service: str, now: float, window: float, count: int) -> list[float | None]:
-        """Share of successful checks per equal time bucket (None = no data)."""
+    def buckets(self, service: str, now: float, window: float, count: int) -> list[tuple[int, int] | None]:
+        """(checks, failed checks) per equal time bucket, None where nothing was recorded."""
         start = now - window
         size = window / count
         with self._lock:
@@ -75,10 +75,43 @@ class Store:
                 "FROM checks WHERE service=? AND ts >= ? AND ts <= ? GROUP BY b",
                 (start, size, count - 1, service, start, now),
             ).fetchall()
-        result: list[float | None] = [None] * count
+        result: list[tuple[int, int] | None] = [None] * count
         for b, total, ok in rows:
-            result[int(b)] = ok / total
+            result[int(b)] = (total, total - ok)
         return result
+
+    def no_data_seconds(self, service: str, now: float, window: float, max_gap: float) -> float:
+        """Time in the window not covered by checks: every stretch longer than `max_gap` without one.
+
+        This is how a switched-off server shows up. It records nothing while it is down, so the share
+        of passed checks alone would hide the outage.
+        """
+        start = now - window
+        with self._lock:
+            first, last = self._db.execute(
+                "SELECT MIN(ts), MAX(ts) FROM checks WHERE service=? AND ts >= ? AND ts <= ?",
+                (service, start, now),
+            ).fetchone()
+            if first is None:
+                return window
+            (inner,) = self._db.execute(
+                "SELECT COALESCE(SUM(d), 0) FROM ("
+                "SELECT ts - LAG(ts) OVER (ORDER BY ts) AS d FROM checks "
+                "WHERE service=? AND ts >= ? AND ts <= ?) WHERE d > ?",
+                (service, start, now, max_gap),
+            ).fetchone()
+        edges = sum(d for d in (first - start, now - last) if d > max_gap)
+        return float(inner + edges)
+
+    def failing_since(self, service: str) -> float | None:
+        """When the current run of failed checks began; None if the latest check passed."""
+        with self._lock:
+            (since,) = self._db.execute(
+                "SELECT MIN(ts) FROM checks WHERE service=? AND rowid > "
+                "COALESCE((SELECT MAX(rowid) FROM checks WHERE service=? AND ok=1), 0)",
+                (service, service),
+            ).fetchone()
+        return since
 
     def uptime_pct(self, service: str, now: float, window: float) -> float | None:
         with self._lock:

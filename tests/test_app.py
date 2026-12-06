@@ -290,3 +290,56 @@ def test_public_error_keeps_the_public_url_prefix_but_nothing_after_it() -> None
     assert public_error("public URL: HTTP 530") == "public URL: HTTP 530"
     assert public_error("public URL: timeout") == "public URL: timeout"
     assert public_error("public URL: http://10.0.0.5/x") == "public URL: unreachable"
+
+
+def test_bar_level_comes_from_failure_counts() -> None:
+    from server_status.status import bar
+
+    assert bar(None) is None
+    assert bar((80, 0)) == {"checks": 80, "failed": 0, "level": "up"}
+    # one confirmed failure in an hour is a short outage, not a bad hour
+    assert bar((80, 1))["level"] == "partial"
+    assert bar((80, 39))["level"] == "partial"
+    # down for at least half of the bucket
+    assert bar((80, 40))["level"] == "down"
+    assert bar((1, 1))["level"] == "down"
+
+
+def _doc_for(results: list[tuple[float, bool, float | None, str]]) -> dict[str, object]:
+    store = Store(":memory:")
+    for ts, ok, latency, error in results:
+        store.record("a", ts, ok, latency, error)
+    checker = Checker((ServiceConfig("a", "A", "http://a/h"),), store, 8, retry_delay=0)
+    builder = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW)
+    (svc,) = builder.build()["services"]
+    return svc
+
+
+def test_a_down_service_reports_why_and_since_when_not_a_latency() -> None:
+    svc = _doc_for(
+        [
+            (NOW - 200, True, 30.0, ""),
+            (NOW - 100, False, 12.0, "HTTP 502"),  # nginx answered quickly, with an error
+            (NOW - 50, False, 11.0, "HTTP 502"),
+        ]
+    )
+    assert svc["state"] == "down"
+    assert svc["error"] == "HTTP 502"
+    assert svc["latency_ms"] is None
+    assert svc["down_since"] == NOW - 100
+
+
+def test_an_up_service_has_a_latency_and_no_down_since() -> None:
+    svc = _doc_for([(NOW - 50, True, 30.0, "")])
+    assert svc["latency_ms"] == 30.0
+    assert svc["down_since"] is None
+
+
+def test_time_without_data_is_reported_next_to_uptime() -> None:
+    # only the last hour was recorded: the rest of the day is a gap, not uptime
+    svc = _doc_for([(NOW - 3600 + 45 * i, True, 5.0, "") for i in range(80)])
+    assert svc["uptime_24h"] == 100.0
+    no_data = svc["no_data_s_24h"]
+    assert isinstance(no_data, float)
+    assert 23 * 3600 - 60 <= no_data <= 23 * 3600 + 60
+    assert svc["no_data_s_7d"] > 6 * 86400
