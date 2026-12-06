@@ -31,20 +31,26 @@ def public_error(error: str) -> str:
     return GENERIC_ERROR
 
 
-def bar(bucket: tuple[int, int] | None, size: float, interval: float) -> dict[str, Any] | None:
+def coverage(begin: float, size: float, gaps: list[tuple[float, float]]) -> float:
+    """The share of [begin, begin + size) not covered by any of the gaps."""
+    end = begin + size
+    missing = sum(max(0.0, min(end, g_end) - max(begin, g_begin)) for g_begin, g_end in gaps)
+    return round(max(0.0, 1 - missing / size), 2)
+
+
+def bar(bucket: tuple[int, int] | None, observed: float) -> dict[str, Any] | None:
     """One segment of an uptime bar.
 
     level: "up" with no failed check, "down" when at least half failed, else "partial". Failed checks
     are already confirmed by a retry, so a single one is a real (short) outage.
-    coverage: the share of the bucket that checks actually observed. A server that was off for part of
-    it recorded nothing, and the page draws that part as a gap instead of as uptime.
+    coverage: the share of the bucket that checks observed. A server that was off for part of it
+    recorded nothing, and the page draws that part as a gap instead of as uptime.
     """
     if bucket is None:
         return None
     checks, failed = bucket
     level = "up" if not failed else "down" if 2 * failed >= checks else "partial"
-    coverage = round(min(1.0, checks * interval / size), 2)
-    return {"checks": checks, "failed": failed, "level": level, "coverage": coverage}
+    return {"checks": checks, "failed": failed, "level": level, "coverage": observed}
 
 
 def _round_to(value: object, step: int) -> int | None:
@@ -222,9 +228,15 @@ class StatusBuilder:
             "services": services,
         }
 
-    def _bars(self, service: str, now: float, window: float, count: int) -> list[dict[str, Any] | None]:
+    def _bars(
+        self, service: str, now: float, window: float, count: int, gaps: list[tuple[float, float]]
+    ) -> list[dict[str, Any] | None]:
         size = window / count
-        return [bar(b, size, self._interval) for b in self._store.buckets(service, now, window, count)]
+        start = now - window
+        return [
+            bar(b, coverage(start + i * size, size, gaps))
+            for i, b in enumerate(self._store.buckets(service, now, window, count))
+        ]
 
     def _service(self, svc: Any, now: float, admin: bool = False) -> dict[str, Any]:
         last = self._store.latest(svc.id)
@@ -237,6 +249,8 @@ class StatusBuilder:
             state = "up"
         else:
             state = "down"
+        gaps_24h = self._store.gaps(svc.id, now, DAY, max_gap)
+        gaps_7d = self._store.gaps(svc.id, now, 7 * DAY, max_gap)
         return {
             "id": svc.id,
             "name": svc.name,
@@ -253,9 +267,9 @@ class StatusBuilder:
             "avg_latency_ms_24h": self._store.avg_latency(svc.id, now, DAY),
             "uptime_24h": self._store.uptime_pct(svc.id, now, DAY),
             "uptime_7d": self._store.uptime_pct(svc.id, now, 7 * DAY),
-            "no_data_s_24h": self._store.no_data_seconds(svc.id, now, DAY, max_gap),
-            "no_data_s_7d": self._store.no_data_seconds(svc.id, now, 7 * DAY, max_gap),
-            "bars_24h": self._bars(svc.id, now, DAY, HOURLY_BUCKETS),
-            "bars_7d": self._bars(svc.id, now, 7 * DAY, WEEK_BUCKETS),
+            "no_data_s_24h": sum(end - begin for begin, end in gaps_24h),
+            "no_data_s_7d": sum(end - begin for begin, end in gaps_7d),
+            "bars_24h": self._bars(svc.id, now, DAY, HOURLY_BUCKETS, gaps_24h),
+            "bars_7d": self._bars(svc.id, now, 7 * DAY, WEEK_BUCKETS, gaps_7d),
             "metrics": self._checker.metric_values(svc.id),
         }

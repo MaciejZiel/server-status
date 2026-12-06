@@ -19,7 +19,7 @@ from server_status.config import ServiceConfig
 from server_status.host import Battery, HostReaders, HostSampler
 from server_status.server import make_server
 from server_status.status import StatusBuilder, public_host
-from server_status.store import Store
+from server_status.store import DAY, Store
 
 NOW = 5_000_000.0
 
@@ -293,10 +293,10 @@ def test_public_error_keeps_the_public_url_prefix_but_nothing_after_it() -> None
     assert public_error("public URL: http://10.0.0.5/x") == "public URL: unreachable"
 
 
-def _segment(bucket: tuple[int, int], size: float = 3600.0) -> dict[str, object]:
+def _segment(bucket: tuple[int, int], coverage: float = 1.0) -> dict[str, object]:
     from server_status.status import bar
 
-    segment = bar(bucket, size, 45.0)
+    segment = bar(bucket, coverage)
     assert segment is not None
     return segment
 
@@ -304,7 +304,7 @@ def _segment(bucket: tuple[int, int], size: float = 3600.0) -> dict[str, object]
 def test_bar_level_comes_from_failure_counts() -> None:
     from server_status.status import bar
 
-    assert bar(None, 3600.0, 45.0) is None
+    assert bar(None, 0.0) is None
     assert _segment((80, 0)) == {"checks": 80, "failed": 0, "level": "up", "coverage": 1.0}
     # one confirmed failure in an hour is a short outage, not a bad hour
     assert _segment((80, 1))["level"] == "partial"
@@ -314,11 +314,14 @@ def test_bar_level_comes_from_failure_counts() -> None:
     assert _segment((1, 1))["level"] == "down"
 
 
-def test_bar_coverage_says_how_much_of_the_bucket_was_observed() -> None:
+def test_bar_coverage_comes_from_the_gaps_in_each_bucket() -> None:
+    from server_status.status import coverage
+
     six_hours = 6 * 3600.0
-    # the server was off for four of the six hours: 160 checks instead of 480
-    assert _segment((160, 0), six_hours)["coverage"] == 0.33
-    assert _segment((500, 0), six_hours)["coverage"] == 1.0  # never more than the whole bucket
+    # the server was off for four of the six hours
+    assert coverage(0.0, six_hours, [(3600.0, 3600.0 + 4 * 3600)]) == 0.33
+    assert coverage(0.0, six_hours, []) == 1.0
+    assert coverage(0.0, six_hours, [(-100.0, 7 * 3600.0)]) == 0.0  # a gap wider than the bucket
 
 
 def _doc_for(results: list[tuple[float, bool, float | None, str]]) -> dict[str, Any]:
@@ -352,10 +355,11 @@ def test_an_up_service_has_a_latency_and_no_down_since() -> None:
 
 
 def test_time_without_data_is_reported_next_to_uptime() -> None:
-    # only the last hour was recorded: the rest of the day is a gap, not uptime
-    svc = _doc_for([(NOW - 3600 + 45 * i, True, 5.0, "") for i in range(80)])
+    # checks a day ago, then nothing until the last hour: the hole is a gap, not uptime
+    rows = [(NOW - DAY - 3600 + 45 * i, True, 5.0, "") for i in range(80)]
+    rows += [(NOW - 3600 + 45 * i, True, 5.0, "") for i in range(81)]
+    svc = _doc_for(rows)
     assert svc["uptime_24h"] == 100.0
-    no_data = svc["no_data_s_24h"]
-    assert isinstance(no_data, float)
-    assert 23 * 3600 - 60 <= no_data <= 23 * 3600 + 60
-    assert svc["no_data_s_7d"] > 6 * 86400
+    assert 23 * 3600 - 60 <= svc["no_data_s_24h"] <= 23 * 3600 + 60
+    hatched = [b for b in svc["bars_24h"] if b is None or b["coverage"] < 1]
+    assert len(hatched) == 23

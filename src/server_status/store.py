@@ -80,28 +80,33 @@ class Store:
             result[int(b)] = (total, total - ok)
         return result
 
-    def no_data_seconds(self, service: str, now: float, window: float, max_gap: float) -> float:
-        """Time in the window not covered by checks: every stretch longer than `max_gap` without one.
+    def gaps(self, service: str, now: float, window: float, max_gap: float) -> list[tuple[float, float]]:
+        """Stretches of the window without checks: every silence longer than `max_gap`, clipped to the window.
 
-        This is how a switched-off server shows up. It records nothing while it is down, so the share
-        of passed checks alone would hide the outage.
+        This is how a switched-off server shows up. It records nothing while it is down, so the share of
+        passed checks alone would hide the outage. Time before a service was first checked is not a gap.
         """
         start = now - window
         with self._lock:
-            first, last = self._db.execute(
-                "SELECT MIN(ts), MAX(ts) FROM checks WHERE service=? AND ts >= ? AND ts <= ?",
-                (service, start, now),
+            rows = self._db.execute(
+                # The last check before the window is included, so a silence that began before the
+                # window still counts from the window's start.
+                "SELECT prev, ts FROM ("
+                "SELECT LAG(ts) OVER (ORDER BY ts) AS prev, ts FROM checks WHERE service=? AND ts <= ? "
+                "AND ts >= COALESCE((SELECT MAX(ts) FROM checks WHERE service=? AND ts < ?), ?)"
+                ") WHERE ts - prev > ?",
+                (service, now, service, start, start, max_gap),
+            ).fetchall()
+            (last,) = self._db.execute(
+                "SELECT MAX(ts) FROM checks WHERE service=? AND ts <= ?", (service, now)
             ).fetchone()
-            if first is None:
-                return window
-            (inner,) = self._db.execute(
-                "SELECT COALESCE(SUM(d), 0) FROM ("
-                "SELECT ts - LAG(ts) OVER (ORDER BY ts) AS d FROM checks "
-                "WHERE service=? AND ts >= ? AND ts <= ?) WHERE d > ?",
-                (service, start, now, max_gap),
-            ).fetchone()
-        edges = sum(d for d in (first - start, now - last) if d > max_gap)
-        return float(inner + edges)
+        out = [(max(prev, start), ts) for prev, ts in rows if ts > start]
+        if last is not None and now - last > max_gap:
+            out.append((max(last, start), now))
+        return out
+
+    def no_data_seconds(self, service: str, now: float, window: float, max_gap: float) -> float:
+        return float(sum(end - begin for begin, end in self.gaps(service, now, window, max_gap)))
 
     def failing_since(self, service: str) -> float | None:
         """When the current run of failed checks began; None if the latest check passed."""

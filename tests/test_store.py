@@ -90,11 +90,30 @@ def test_no_data_time_counts_gaps_longer_than_the_allowed_spacing() -> None:
     assert 5 * 3600 - 60 <= gap <= 5 * 3600 + 60
 
 
-def test_no_data_time_includes_the_edges_of_the_window() -> None:
+def test_no_data_time_includes_the_silence_up_to_now() -> None:
     s = Store(":memory:")
-    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == DAY  # nothing recorded at all
-    _every(s, NOW - 3600, NOW - 1800)  # history starts an hour ago and stopped 30 min ago
-    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == (DAY - 3600) + 1800
+    _every(s, NOW - DAY - 1800, NOW - 1800)  # stopped 30 min ago
+    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == 1800
+
+
+def test_time_before_a_service_was_first_checked_is_not_a_gap() -> None:
+    s = Store(":memory:")
+    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == 0  # never checked: nothing to report
+    _every(s, NOW - 3600, NOW)  # added to the config an hour ago
+    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == 0
+
+
+def test_a_gap_that_started_before_the_window_is_clipped_to_it() -> None:
+    s = Store(":memory:")
+    s.record("a", NOW - DAY - 3600, True, 5.0)  # last check before the server went off
+    _every(s, NOW - DAY + 7200, NOW)  # back two hours into the window
+    assert s.gaps("a", NOW, DAY, max_gap=135) == [(NOW - DAY, NOW - DAY + 7200)]
+
+
+def test_a_slow_check_cycle_is_not_a_gap() -> None:
+    s = Store(":memory:")
+    _every(s, NOW - DAY, NOW, step=58.0)  # retries and slow public URLs stretch the cycle
+    assert s.gaps("a", NOW, DAY, max_gap=135) == []
 
 
 def test_regular_checks_leave_no_gap() -> None:
