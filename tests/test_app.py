@@ -290,3 +290,11 @@ def test_asset_urls_carry_a_content_version(addr: tuple[str, int]) -> None:
     status, _, asset = _get(addr, f"/static/app.js?v={match.group(1)}")
     assert status == 200
     assert asset
+
+
+def test_public_error_keeps_the_public_url_prefix_but_nothing_after_it() -> None:
+    from server_status.status import public_error
+
+    assert public_error("public URL: HTTP 530") == "public URL: HTTP 530"
+    assert public_error("public URL: timeout") == "public URL: timeout"
+    assert public_error("public URL: http://10.0.0.5/x") == "public URL: unreachable"

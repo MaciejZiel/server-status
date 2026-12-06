@@ -55,6 +55,9 @@ class ServiceConfig:
     description: str = ""
     link: str = ""
     timeout: float = 5.0
+    # The address visitors use (through the tunnel and nginx). When set, it is checked after the
+    # local health_url, so an outage in front of the service shows up too.
+    public_url: str = ""
     metrics_url: str = ""
     metrics: tuple[MetricField, ...] = ()
 
@@ -175,6 +178,7 @@ def parse_services(data: Mapping[str, object]) -> tuple[ServiceConfig, ...]:
                 description=str(item.get("description", "")),
                 link=_http_url(item.get("link"), f"service {sid!r} link", required=False),
                 timeout=_timeout(item.get("timeout", 5.0), sid),
+                public_url=_http_url(item.get("public_url"), f"service {sid!r} public_url", required=False),
                 metrics_url=metrics_url,
                 metrics=tuple(fields),
             )

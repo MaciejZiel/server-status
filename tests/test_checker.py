@@ -171,3 +171,43 @@ def test_a_passing_check_is_not_retried() -> None:
     Checker((svc,), Store(":memory:"), 8, health=health, sleep=slept.append).run_once()
     assert slept == []
     assert len(health.urls) == 1
+
+
+def test_public_url_failure_marks_the_service_down_and_says_which_leg_failed() -> None:
+    store = Store(":memory:")
+    # local health is fine both times, the public address (tunnel, nginx) answers 502 both times
+    health = _Script(
+        CheckResult(True, 3.0),
+        CheckResult(False, 40.0, "HTTP 502"),
+        CheckResult(True, 3.0),
+        CheckResult(False, 41.0, "HTTP 502"),
+    )
+    svc = ServiceConfig("a", "A", "http://127.0.0.1:1/health", public_url="https://a.example.com/")
+    Checker((svc,), store, 8, health=health, sleep=lambda _s: None).run_once()
+    assert health.urls == ["http://127.0.0.1:1/health", "https://a.example.com/"] * 2
+    latest = store.latest("a")
+    assert latest is not None
+    assert (latest.ok, latest.error) == (False, "public URL: HTTP 502")
+
+
+def test_public_url_latency_is_the_one_recorded() -> None:
+    store = Store(":memory:")
+    health = _Script(CheckResult(True, 3.0), CheckResult(True, 85.0))
+    svc = ServiceConfig("a", "A", "http://127.0.0.1:1/health", public_url="https://a.example.com/")
+    Checker((svc,), store, 8, health=health, sleep=lambda _s: None).run_once()
+    latest = store.latest("a")
+    assert latest is not None
+    assert (latest.ok, latest.latency_ms) == (True, 85.0)
+
+
+def test_public_url_is_skipped_when_the_local_check_fails() -> None:
+    health = _Script(
+        CheckResult(False, None, "connection refused"), CheckResult(False, None, "connection refused")
+    )
+    svc = ServiceConfig("a", "A", "http://127.0.0.1:1/health", public_url="https://a.example.com/")
+    store = Store(":memory:")
+    Checker((svc,), store, 8, health=health, sleep=lambda _s: None).run_once()
+    assert "https://a.example.com/" not in health.urls
+    latest = store.latest("a")
+    assert latest is not None
+    assert latest.error == "connection refused"

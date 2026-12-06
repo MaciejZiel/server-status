@@ -24,6 +24,7 @@ PRUNE_EVERY = 3600.0
 # A failed check is tried once more after this many seconds before it is recorded. One dropped
 # request (a busy phone, a reconnecting Wi-Fi) is not an outage; two in a row a few seconds apart is.
 RETRY_DELAY = 3.0
+PUBLIC_PREFIX = "public URL: "
 USER_AGENT = f"server-status/{__version__} (+https://github.com/MaciejZiel/server-status)"
 
 
@@ -129,11 +130,21 @@ class Checker:
         self._metric_values: dict[str, list[dict[str, object]]] = {}
         self._next_prune = 0.0
 
-    def _check_one(self, svc: ServiceConfig) -> None:
+    def _probe(self, svc: ServiceConfig) -> CheckResult:
+        """The local health check, then the public address if one is configured."""
         result = self._health(svc.health_url, svc.timeout)
+        if not result.ok or not svc.public_url:
+            return result
+        public = self._health(svc.public_url, svc.timeout)
+        if public.ok:
+            return public  # the latency a visitor sees
+        return CheckResult(False, public.latency_ms, PUBLIC_PREFIX + public.error)
+
+    def _check_one(self, svc: ServiceConfig) -> None:
+        result = self._probe(svc)
         if not result.ok:
             self._sleep(self._retry_delay)
-            result = self._health(svc.health_url, svc.timeout)
+            result = self._probe(svc)
         self._store.record(svc.id, self._clock(), result.ok, result.latency_ms, result.error)
         if svc.metrics_url and svc.metrics:
             values = self._metrics(svc)

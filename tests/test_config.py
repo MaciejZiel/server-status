@@ -118,3 +118,20 @@ def test_new_env_prefix_wins_over_legacy(caplog):
         s = Settings.from_env({"SERVER_STATUS_PORT": "9200", "PHONE_STATUS_PORT": "9100"})
     assert s.port == 9200
     assert "deprecated" not in caplog.text
+
+
+def test_public_url_is_optional_and_validated() -> None:
+    (plain, public) = parse_services(
+        {
+            "services": [
+                {"name": "A", "health_url": "http://127.0.0.1:1/h"},
+                {"name": "B", "health_url": "http://127.0.0.1:2/h", "public_url": "https://b.example.com/"},
+            ]
+        }
+    )
+    assert plain.public_url == ""
+    assert public.public_url == "https://b.example.com/"
+    with pytest.raises(ConfigError, match="public_url"):
+        parse_services(
+            {"services": [{"name": "C", "health_url": "http://x/h", "public_url": "b.example.com"}]}
+        )

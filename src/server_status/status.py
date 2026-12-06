@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .checker import Checker
+from .checker import PUBLIC_PREFIX, Checker
 from .host import HostSampler
 from .store import DAY, Store
 
@@ -24,6 +24,8 @@ _HTTP_ERROR = re.compile(r"HTTP [1-5]\d\d")
 
 
 def public_error(error: str) -> str:
+    if error.startswith(PUBLIC_PREFIX):
+        return PUBLIC_PREFIX + public_error(error.removeprefix(PUBLIC_PREFIX))
     if error in KNOWN_ERRORS or _HTTP_ERROR.fullmatch(error):
         return error
     return GENERIC_ERROR
