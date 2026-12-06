@@ -1,181 +1,47 @@
-<p align="center">
-  <img src="docs/logo.svg" width="72" height="72" alt="server-status logo">
-</p>
+# server-status
 
-<h1 align="center">server-status</h1>
+[![CI](https://github.com/MaciejZiel/server-status/actions/workflows/ci.yml/badge.svg)](https://github.com/MaciejZiel/server-status/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
-<p align="center">
-  <b>A small, read-only status page for a self-hosted home server that hosts several demo apps.</b>
-</p>
+My demo apps (Reroute, Contrail, Undercut, plan-bot and my portfolio) run on a Pixel 6 in a drawer at home,
+in Termux, behind nginx and a Cloudflare Tunnel. This is the status page for them, and it runs on the same phone:
+a small Python process (standard library only) that checks each service every 45 seconds, keeps 8 days of
+history in SQLite and serves one page with the current state and 24 h / 7 d bars.
 
-<p align="center">
-  <a href="https://status.maciejzielinski.dev">Live status</a> · <a href="https://maciejzielinski.dev">Portfolio</a>
-</p>
+Live: [status.maciejzielinski.dev](https://status.maciejzielinski.dev)
 
-<p align="center">
-  <a href="https://github.com/MaciejZiel/server-status/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/MaciejZiel/server-status/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
-  <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/python-3.12%E2%80%933.14-3776AB?logo=python&logoColor=white">
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark.png">
+  <img src="docs/screenshots/desktop-light.png" width="860" alt="The status page: Undercut is down behind its public URL since 12:18, the other four services are up; each row has 24 hour and 7 day bars, and the 7 day bars show a four-hour stretch without data">
+</picture>
 
-<p align="center">One page, mobile-first, dark and light, no external assets.</p>
+<img src="docs/screenshots/mobile-dark.png" width="260" alt="The same page on a phone, dark theme">
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark.png">
-    <img src="docs/screenshots/desktop-light.png" width="860" alt="The status page on desktop: host card, services with uptime bars">
-  </picture>
-</p>
+<sub>Screenshots from `tools/run_demo.sh`: fake endpoints and invented history (one service down, a few short outages,
+four hours with the status server switched off), invented host figures.</sub>
 
-<p align="center">
-  <img src="docs/screenshots/mobile-dark.png" width="260" alt="Mobile, dark theme">
-</p>
+## What it shows, and how it stays honest
 
-<p align="center">
-  <img src="docs/screenshots/admin-dark.png" width="520" alt="The administrator view with every host figure">
-</p>
+- **Services first**, failing ones on top. Each row says Up, Down or No recent data in words and with an icon.
+  A down service shows the reason and since when (`public URL: HTTP 502 · since 12:18 (3 h)`), not a latency.
+- **A failed check is retried once** after 3 s and only the second result is stored. Before this, one dropped request
+  painted a whole hour amber.
+- **Bars come from counts.** A segment is green with no failed checks, amber with some, red when at least half failed.
+  Its filled height is the part of the hour (or six-hour block) that checks actually observed.
+- **Gaps are gaps.** When the phone is off, nothing is recorded, so a pass rate alone would still say 100 %.
+  The page shows the hatched stretch and "no data for 4 h" next to the bar; the JSON has `no_data_s_24h` / `no_data_s_7d`.
+- **Public URL check.** Most services are checked on loopback, which says nothing about the tunnel or nginx in front
+  of them. With `public_url` set, the checker also requests the address visitors use.
+- **Host** in one line: uptime (to the hour) and CPU, memory and storage rounded to 5 %.
 
-<p align="center"><sub>Taken with <code>playwright-cli</code> against a local run with fake services (<code>tools/run_demo.sh</code>, invented host figures). The last image is the administrator view. Desktop: dark or light, following your GitHub theme.</sub></p>
+The public JSON never contains URLs, hosts, ports, exact byte counts, load, network or battery data.
+A failed check is reported only as one of a fixed set of reasons (`timeout`, `connection refused`, `HTTP 502`, ...);
+`status.public_host()` and `status.public_error()` are the only places that decide what leaves the process.
 
-## What it shows
+## Reading the host on Android 16
 
-- **Host**: uptime (to the hour) and CPU, memory and storage usage rounded to 5 %.
-  Every reader degrades on its own: if the system does not expose a value, that card shows `n/a` and the rest keeps working.
-- **Services**: a configurable list with up/down state, latency and 24 h / 7 d uptime bars.
-  Uptime is computed from the checker's own results stored in SQLite (24 hourly buckets, 28 six-hour buckets).
-- **Metrics**: optional per-service JSON document; configure a URL and the fields to display.
-
-What the public JSON deliberately leaves out: exact byte counts, core count, load averages, network rates, power and temperature,
-and anything about a failed check except a generic reason (`timeout`, `connection refused`, `HTTP 502`, ...; never a URL, host, port or path).
-The sampler still collects more than it serves; `status.public_host()` is the single place that decides what leaves the process.
-
-The public page does draw four more host cards (Power, Temperature, Load, Network) so it looks the same as the administrator view,
-but their values are fixed made-up placeholders, rendered blurred, with a note that the details are visible to the administrator.
-The real figures are never sent to a public visitor, so removing the blur in the browser reveals nothing.
-
-## Administrator view
-
-For the owner: every figure the sampler collects, behind a login. It is off unless `SERVER_STATUS_ADMIN_TOKEN` is set to a secret of at least 24 characters;
-without it `/admin` and `/api/admin/*` answer 404.
-
-- `/admin/login`: a form (POST over HTTPS) for the token. The token is compared with `hmac.compare_digest`, never logged and never sent back.
-- On success the app sets a random session id in a cookie (`__Secure-ss_admin`: `HttpOnly`, `Secure`, `SameSite=Strict`, scoped to the base path, 12 hours).
-  Sessions live in memory (at most 64), so a restart logs everybody out.
-- Login attempts are limited to 5 per 5 minutes per visitor (`CF-Connecting-IP`, else the socket address); then 429 with `Retry-After`.
-  nginx adds an outer limit (see the deploy notes below).
-- `/admin` shows the full page: exact uptime and CPU, memory and storage in bytes, cores, load averages, power (charge, state, temperature) and network rates,
-  per-service latency and the full text of a failed check. `/api/admin/status` is the same data as JSON. Both send `Cache-Control: no-store`.
-- Without a valid cookie `/admin` redirects to the login and `/api/admin/status` answers 401. `POST /admin/logout` ends the session.
-
-Generate the token on the server and keep it out of the repository and the chat:
-
-```sh
-umask 077
-python3 -c 'import secrets;print(secrets.token_urlsafe(32))' > ~/.server-status-admin-token
-chmod 600 ~/.server-status-admin-token
-```
-
-Reference it from `deploy/termux/env` (which `start.sh` sources): `SERVER_STATUS_ADMIN_TOKEN="$(cat "$HOME/.server-status-admin-token")"`.
-To log in, read the token yourself on the server (`cat ~/.server-status-admin-token`) and paste it into the form.
-To rotate it, write a new file and restart the service.
-
-Design constraints: no secrets or internal URLs in the page or API, read-only for the public (GET/HEAD only; the only POSTs are the administrator login and logout), cached responses, strict CSP,
-no CDN scripts or fonts, standard library only (no runtime dependencies, Python 3.12-3.14).
-
-## Quick start
-
-```sh
-cp services.example.toml services.toml     # edit your services
-PYTHONPATH=src python3 -m server_status      # http://127.0.0.1:8090/
-```
-
-Try it with fake services and seeded history:
-
-```sh
-tools/run_demo.sh                           # http://127.0.0.1:8190/
-```
-
-## Configuration
-
-Environment variables (all optional):
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `SERVER_STATUS_HOST` | `127.0.0.1` | Listen address |
-| `SERVER_STATUS_PORT` | `8090` | Listen port |
-| `SERVER_STATUS_BASE_PATH` | empty | URL prefix when served below a path, e.g. `/status` |
-| `SERVER_STATUS_TITLE` | `Home server status` | Page title |
-| `SERVER_STATUS_SERVICES_FILE` | `services.toml` | Service list |
-| `SERVER_STATUS_DB_PATH` | `data/status.sqlite` | SQLite file for check history |
-| `SERVER_STATUS_CHECK_INTERVAL` | `45` | Seconds between service checks (min 5) |
-| `SERVER_STATUS_HOST_INTERVAL` | `15` | Seconds between host samples (min 2) |
-| `SERVER_STATUS_RETENTION_DAYS` | `8` | Days of history kept (min 8) |
-| `SERVER_STATUS_STORAGE_PATH` | `~` | Path whose filesystem is shown as storage |
-| `SERVER_STATUS_ADMIN_TOKEN` | unset | Secret for the administrator view (min 24 characters); unset = view disabled |
-| `SERVER_STATUS_LOG` | `INFO` | Log level |
-
-Environment names from before the rename to server-status (the old prefix is named in the deprecation warning) are still read for one release; `SERVER_STATUS_*` wins when both are set.
-
-Services live in a TOML file (see `services.example.toml`):
-
-```toml
-[[services]]
-id = "reroute"
-name = "Reroute"
-description = "Public transport delay observations"
-health_url = "http://127.0.0.1:8081/health"   # 2xx/3xx = up; never sent to the browser
-link = "https://example.com/reroute/"           # optional public link
-metrics_url = "http://127.0.0.1:8081/api/stats" # optional
-
-[[services.metrics]]
-path = "observations.today"                     # dotted path, list indexes allowed
-label = "Observations today"
-unit = ""
-```
-
-Only numbers, booleans and short strings at the configured paths are shown.
-
-## HTTP interface
-
-| Path | Description |
-| --- | --- |
-| `/` | The page |
-| `/api/status` | JSON document used by the page (`Cache-Control: public, max-age=5`) |
-| `/healthz` | Liveness probe |
-| `/admin`, `/admin/login`, `/admin/logout` | Administrator page, login form, logout (POST); 404 when no token is set |
-| `/api/admin/status` | Full host data as JSON, session cookie required (`Cache-Control: no-store`) |
-| `/static/*` | Own CSS, JS and icons |
-| `/favicon.ico`, `/apple-touch-icon.png` | Icons for the automatic browser requests (cached for a day) |
-
-Host sampling and service checks run in background threads; requests only read the latest snapshot and a short-lived serialised copy,
-so the page cannot be used to make the server do work.
-
-## Self-hosting on Termux
-
-Files are in `deploy/termux/`.
-
-```sh
-pkg install python git
-git clone https://github.com/MaciejZiel/server-status ~/server-status && cd ~/server-status
-cp services.example.toml services.toml     # edit
-cp deploy/termux/env.example deploy/termux/env
-sh deploy/termux/start.sh                   # runs python -m server_status in the foreground
-```
-
-- `deploy/termux/start.sh` loads `deploy/termux/env`, sets `PYTHONPATH` and starts the service (it also takes a wake lock when available).
-- `deploy/termux/env.example` lists all settings. The service binds to `127.0.0.1` only.
-- nginx, three files:
-  - `nginx-server-status.conf`: location snippet that proxies `/status/` to the service, only allows GET/HEAD and rate-limits
-    (10 requests/s per visitor, burst 40, then 429). Use `SERVER_STATUS_BASE_PATH=/status` with it (the app also works when a proxy strips the prefix).
-  - `nginx-zones.conf`: goes in the `http { }` block. Behind a Cloudflare Tunnel every request arrives from `127.0.0.1`, so the limit is keyed on
-    `CF-Connecting-IP` (falling back to the remote address). nginx must be reachable only through the tunnel, or that header can be forged.
-  - `nginx-headers.conf`: copy to `snippets/server-status-headers.conf`. CSP, `nosniff`, `frame-ancestors 'none'`, `Referrer-Policy`, also on nginx's own 301/429/502 responses.
-  - `nginx-server-status-admin.conf`, `nginx-headers-admin.conf` (copy to `snippets/server-status-headers-admin.conf`): locations for `/status/admin` and `/status/api/admin`.
-    No caching, GET/HEAD/POST only, 5 login requests per minute per visitor (zone `statuslogin` from `nginx-zones.conf`), the same security headers except
-    `form-action 'self'` so the login form can post.
-- Autostart with Termux:Boot: copy `deploy/termux/boot-server-status` to `~/.termux/boot/server-status` and `chmod +x` it.
-
-What the host readers can read on Android 16 (checked in Termux, without root):
+Most of `/proc` is denied to apps on recent Android, so each reader has a fallback and fails on its own
+(a missing value shows as `n/a`, the rest keeps working). Checked in Termux without root:
 
 | Value | Source used | Works |
 | --- | --- | --- |
@@ -186,22 +52,123 @@ What the host readers can read on Android 16 (checked in Termux, without root):
 | Storage | `statvfs` on `~`, `/data` and `/sdcard` (same volume) | yes |
 | Network | `/proc/net/dev`, `/sys/class/net` and netlink `RTM_GETLINK` are all denied | no (collected, not published) |
 
-Hardening: the service binds to `127.0.0.1` and should only be reached through nginx. It closes connections that stay idle
-for 10 s and accepts at most 64 at a time; nginx in front absorbs slow clients, limits methods and body size, and rate-limits per visitor (see the snippets above).
-The SQLite history is pruned hourly to the retention window,
-so the file stays at a few MB.
+## Limitations
 
-Expected footprint (measured on a desktop, 4 services, 45 s interval): about 40 MB RSS, roughly 14 KB for the page and assets,
-4 KB for the JSON, about 1.5 ms per API request, and a few MB of SQLite for 8 days of history.
+- There is no outside monitor. If the phone or its Wi-Fi goes down, this page goes down with it and nobody is told;
+  afterwards the history shows the stretch as "no data". There are no alerts of any kind.
+- The public URL check leaves the phone and comes back through Cloudflare, so it catches a dead tunnel or a broken
+  nginx location, not a problem visitors elsewhere might have.
+- Uptime percentages are the share of passed checks in the time that was observed. Time without data is reported
+  next to them, not counted as up or down.
+- One process, sessions in memory: a restart logs the administrator out.
 
-## Tech stack
+## Administrator view
 
-| Layer | Used |
-|---|---|
-| Runtime | Python 3.12 to 3.14, standard library only |
-| Storage | SQLite (check history) |
-| Page | Own CSS, JS and icons, no CDN scripts or fonts |
-| Quality | pytest, ruff, pyright, GitHub Actions |
+Every figure the sampler collects (exact bytes, cores, load, power, temperature, network) and the full text of
+failed checks, behind a login. It is off unless `SERVER_STATUS_ADMIN_TOKEN` is set to at least 24 characters;
+without it `/admin` and `/api/admin/*` answer 404.
+
+<img src="docs/screenshots/admin-dark.png" width="520" alt="The administrator view: a grid with uptime, CPU, memory, storage, power, temperature, load and network, above the same service list">
+
+- `/admin/login` takes the token (POST over HTTPS, compared with `hmac.compare_digest`, never logged or sent back)
+  and sets a random session id in a `__Secure-ss_admin` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, 12 hours).
+  Sessions live in memory, at most 64.
+- Login attempts are limited to 5 per 5 minutes per visitor, then 429 with `Retry-After`; nginx adds an outer limit.
+  The visitor is the socket address, or `CF-Connecting-IP` when `SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes` and the
+  request comes from loopback. Behind the tunnel every request arrives from nginx on 127.0.0.1, so switch it on there,
+  and only if nginx is reachable through the tunnel alone; otherwise the header could be forged.
+- `/api/admin/status` is the same data as JSON. Both send `Cache-Control: no-store`. `POST /admin/logout` ends the session.
+
+Generate the token on the server and keep it out of the repository:
+
+```sh
+umask 077
+python3 -c 'import secrets;print(secrets.token_urlsafe(32))' > ~/.server-status-admin-token
+```
+
+and reference it from `deploy/termux/env`: `SERVER_STATUS_ADMIN_TOKEN="$(cat "$HOME/.server-status-admin-token")"`.
+
+## Run it
+
+```sh
+cp services.example.toml services.toml       # edit your services
+PYTHONPATH=src python3 -m server_status        # http://127.0.0.1:8090/
+```
+
+Or the demo with fake services and seeded history: `tools/run_demo.sh` (http://127.0.0.1:8190/, administrator token
+`demo-token-for-screenshots-only-0000`).
+
+### Services
+
+```toml
+[[services]]
+id = "reroute"
+name = "Reroute"
+description = "Live Warsaw transit map and delay data"
+health_url = "http://127.0.0.1:8081/health"        # checked from the server; 2xx/3xx = up; never sent to the browser
+public_url = "https://reroute.example.com/health"  # optional: the address visitors use, checked after health_url
+link = "https://reroute.example.com/"              # optional link on the service name
+metrics_url = "http://127.0.0.1:8081/api/stats"    # optional JSON document
+
+[[services.metrics]]
+path = "observations.today"                        # dotted path, list indexes allowed
+label = "Observations today"
+```
+
+Only numbers, booleans and short strings at the configured paths are shown. `timeout` (0.5 to 30 s, default 5) is optional.
+
+### Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SERVER_STATUS_HOST` / `_PORT` | `127.0.0.1` / `8090` | Listen address |
+| `SERVER_STATUS_BASE_PATH` | empty | URL prefix when served below a path, e.g. `/status` |
+| `SERVER_STATUS_TITLE` | `Home server status` | Page title |
+| `SERVER_STATUS_SERVICES_FILE` | `services.toml` | Service list |
+| `SERVER_STATUS_DB_PATH` | `data/status.sqlite` | Check history |
+| `SERVER_STATUS_CHECK_INTERVAL` | `45` | Seconds between checks (min 5) |
+| `SERVER_STATUS_HOST_INTERVAL` | `15` | Seconds between host samples (min 2) |
+| `SERVER_STATUS_RETENTION_DAYS` | `8` | Days of history kept (min 8) |
+| `SERVER_STATUS_STORAGE_PATH` | `~` | Path whose filesystem is shown as storage |
+| `SERVER_STATUS_ADMIN_TOKEN` | unset | Administrator view secret (min 24 characters); unset = view disabled |
+| `SERVER_STATUS_TRUST_CF_CONNECTING_IP` | `no` | Key the login limit on `CF-Connecting-IP` from loopback peers |
+| `SERVER_STATUS_LOG` | `INFO` | Log level |
+
+Names from before the rename to server-status are still read for one release, with a deprecation warning.
+
+### HTTP
+
+| Path | Description |
+| --- | --- |
+| `/` | The page |
+| `/api/status` | The JSON the page polls (`Cache-Control: public, max-age=5`) |
+| `/healthz` | Liveness probe |
+| `/admin`, `/admin/login`, `/admin/logout`, `/api/admin/status` | Administrator view; 404 when no token is set |
+| `/static/*`, `/favicon.ico`, `/apple-touch-icon.png` | Own CSS, JS and icons |
+
+Checks and host sampling run in background threads; a request only reads the latest results and a JSON copy cached
+for 5 seconds, so the page cannot be used to make the server do work.
+
+## Self-hosting on Termux
+
+```sh
+pkg install python git
+git clone https://github.com/MaciejZiel/server-status ~/server-status && cd ~/server-status
+cp services.example.toml services.toml
+cp deploy/termux/env.example deploy/termux/env
+sh deploy/termux/start.sh                     # loads env, takes a wake lock, runs python -m server_status
+```
+
+For autostart, copy `deploy/termux/boot-server-status` to `~/.termux/boot/server-status` (Termux:Boot) and `chmod +x` it.
+The service binds to 127.0.0.1 and closes connections idle for 10 s, at most 64 at a time. nginx in front:
+
+- `nginx-zones.conf` (in `http { }`): rate-limit zones keyed on `CF-Connecting-IP`, falling back to the remote address.
+- `nginx-server-status.conf`: proxies `/status/` (use `SERVER_STATUS_BASE_PATH=/status`), GET/HEAD only, 10 requests/s per visitor.
+- `nginx-headers.conf`: CSP, `nosniff`, `frame-ancestors 'none'`, `Referrer-Policy`, also on nginx's own error pages.
+- `nginx-server-status-admin.conf` and `nginx-headers-admin.conf`: the administrator paths, no caching, 5 logins per minute.
+
+Measured on a desktop with 4 services at the 45 s interval: about 40 MB RSS, 4 KB of JSON, about 1.5 ms per API request,
+a few MB of SQLite for 8 days of history.
 
 ## Development
 
@@ -209,14 +176,9 @@ Expected footprint (measured on a desktop, 4 services, 45 s interval): about 40 
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/pytest
-. .venv/bin/activate && npx --yes pyright@1.1.414   # type check (needs Node)
+. .venv/bin/activate && npx --yes pyright@1.1.414
 ```
 
-Host readers are injectable (`HostReaders`), so tests never touch the real machine; the HTTP layer and the checker are tested
-against local servers on random ports. CI runs the same commands on Python 3.12, 3.13 and 3.14, plus pyright in a separate job.
-
-Third-party components (development tools only) are listed in `3rdparty_licenses.md`.
-
-## Licence
-
-MIT, see `LICENSE`.
+Host readers are injectable (`HostReaders`), so tests never touch the real machine; the HTTP layer and the checker
+are tested against local servers on random ports. CI runs the same on Python 3.12, 3.13 and 3.14.
+Development tools and their licences are listed in `3rdparty_licenses.md`. MIT licence.
