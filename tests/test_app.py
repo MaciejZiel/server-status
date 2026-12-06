@@ -295,14 +295,24 @@ def test_public_error_keeps_the_public_url_prefix_but_nothing_after_it() -> None
 def test_bar_level_comes_from_failure_counts() -> None:
     from server_status.status import bar
 
-    assert bar(None) is None
-    assert bar((80, 0)) == {"checks": 80, "failed": 0, "level": "up"}
+    hour = 3600.0
+    assert bar(None, hour, 45.0) is None
+    assert bar((80, 0), hour, 45.0) == {"checks": 80, "failed": 0, "level": "up", "coverage": 1.0}
     # one confirmed failure in an hour is a short outage, not a bad hour
-    assert bar((80, 1))["level"] == "partial"
-    assert bar((80, 39))["level"] == "partial"
+    assert bar((80, 1), hour, 45.0)["level"] == "partial"
+    assert bar((80, 39), hour, 45.0)["level"] == "partial"
     # down for at least half of the bucket
-    assert bar((80, 40))["level"] == "down"
-    assert bar((1, 1))["level"] == "down"
+    assert bar((80, 40), hour, 45.0)["level"] == "down"
+    assert bar((1, 1), hour, 45.0)["level"] == "down"
+
+
+def test_bar_coverage_says_how_much_of_the_bucket_was_observed() -> None:
+    from server_status.status import bar
+
+    six_hours = 6 * 3600.0
+    # the server was off for four of the six hours: 160 checks instead of 480
+    assert bar((160, 0), six_hours, 45.0)["coverage"] == 0.33
+    assert bar((500, 0), six_hours, 45.0)["coverage"] == 1.0  # never more than the whole bucket
 
 
 def _doc_for(results: list[tuple[float, bool, float | None, str]]) -> dict[str, object]:

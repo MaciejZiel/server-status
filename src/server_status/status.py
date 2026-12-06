@@ -31,16 +31,20 @@ def public_error(error: str) -> str:
     return GENERIC_ERROR
 
 
-def bar(bucket: tuple[int, int] | None) -> dict[str, Any] | None:
-    """One segment of an uptime bar: "up" with no failed check, "down" when at least half failed.
+def bar(bucket: tuple[int, int] | None, size: float, interval: float) -> dict[str, Any] | None:
+    """One segment of an uptime bar.
 
-    Failed checks are already confirmed by a retry, so a single one is a real (short) outage.
+    level: "up" with no failed check, "down" when at least half failed, else "partial". Failed checks
+    are already confirmed by a retry, so a single one is a real (short) outage.
+    coverage: the share of the bucket that checks actually observed. A server that was off for part of
+    it recorded nothing, and the page draws that part as a gap instead of as uptime.
     """
     if bucket is None:
         return None
     checks, failed = bucket
     level = "up" if not failed else "down" if 2 * failed >= checks else "partial"
-    return {"checks": checks, "failed": failed, "level": level}
+    coverage = round(min(1.0, checks * interval / size), 2)
+    return {"checks": checks, "failed": failed, "level": level, "coverage": coverage}
 
 
 def _round_to(value: object, step: int) -> int | None:
@@ -218,6 +222,10 @@ class StatusBuilder:
             "services": services,
         }
 
+    def _bars(self, service: str, now: float, window: float, count: int) -> list[dict[str, Any] | None]:
+        size = window / count
+        return [bar(b, size, self._interval) for b in self._store.buckets(service, now, window, count)]
+
     def _service(self, svc: Any, now: float, admin: bool = False) -> dict[str, Any]:
         last = self._store.latest(svc.id)
         # Checks closer together than this are continuous coverage; a longer silence means the
@@ -247,7 +255,7 @@ class StatusBuilder:
             "uptime_7d": self._store.uptime_pct(svc.id, now, 7 * DAY),
             "no_data_s_24h": self._store.no_data_seconds(svc.id, now, DAY, max_gap),
             "no_data_s_7d": self._store.no_data_seconds(svc.id, now, 7 * DAY, max_gap),
-            "bars_24h": [bar(b) for b in self._store.buckets(svc.id, now, DAY, HOURLY_BUCKETS)],
-            "bars_7d": [bar(b) for b in self._store.buckets(svc.id, now, 7 * DAY, WEEK_BUCKETS)],
+            "bars_24h": self._bars(svc.id, now, DAY, HOURLY_BUCKETS),
+            "bars_7d": self._bars(svc.id, now, 7 * DAY, WEEK_BUCKETS),
             "metrics": self._checker.metric_values(svc.id),
         }
