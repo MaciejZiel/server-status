@@ -108,15 +108,20 @@ class Store:
     def no_data_seconds(self, service: str, now: float, window: float, max_gap: float) -> float:
         return float(sum(end - begin for begin, end in self.gaps(service, now, window, max_gap)))
 
-    def failing_since(self, service: str) -> float | None:
-        """When the current run of failed checks began; None if the latest check passed."""
+    def failing_since(self, service: str) -> tuple[float, bool] | None:
+        """When the current run of failed checks began, or None if the latest check passed.
+
+        The flag is True when no passing check is on record at all: the run may have begun before the
+        oldest row that retention kept.
+        """
         with self._lock:
-            (since,) = self._db.execute(
-                "SELECT MIN(ts) FROM checks WHERE service=? AND rowid > "
-                "COALESCE((SELECT MAX(rowid) FROM checks WHERE service=? AND ok=1), 0)",
-                (service, service),
+            (last_ok,) = self._db.execute(
+                "SELECT MAX(rowid) FROM checks WHERE service=? AND ok=1", (service,)
             ).fetchone()
-        return since
+            (since,) = self._db.execute(
+                "SELECT MIN(ts) FROM checks WHERE service=? AND rowid > ?", (service, last_ok or 0)
+            ).fetchone()
+        return (since, last_ok is None) if since is not None else None
 
     def uptime_pct(self, service: str, now: float, window: float) -> float | None:
         with self._lock:
@@ -124,7 +129,8 @@ class Store:
                 "SELECT COUNT(*), COALESCE(SUM(ok), 0) FROM checks WHERE service=? AND ts >= ? AND ts <= ?",
                 (service, now - window, now),
             ).fetchone()
-        return round(100 * ok / total, 2) if total else None
+        # Floored to 0.1 %: one failure in 5000 checks is 99.9 %, never a rounded-up 100 %.
+        return (1000 * ok // total) / 10 if total else None
 
     def avg_latency(self, service: str, now: float, window: float) -> float | None:
         with self._lock:

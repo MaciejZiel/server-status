@@ -172,7 +172,11 @@
     if (s.state === "down") {
       p.classList.add("is-down");
       p.append(s.error || "failing");
-      if (s.down_since) p.append(` · since ${when(s.down_since)} (${duration(Date.now() / 1000 - s.down_since)})`);
+      if (s.down_since) {
+        // No passing check on record: the outage may be older than the history the server keeps.
+        const since = s.down_since_before ? "since at least" : "since";
+        p.append(` · ${since} ${when(s.down_since)} (${duration(Date.now() / 1000 - s.down_since)})`);
+      }
     } else if (s.state === "up" && s.latency_ms != null) {
       p.append(`${Math.round(s.latency_ms)} ms`);
     } else if (s.state === "unknown") {

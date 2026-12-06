@@ -389,3 +389,25 @@ def test_worst_case_run_counts_both_legs_the_retry_and_the_pool() -> None:
     # five services on four workers: the fifth waits for one of the first four
     many = tuple(ServiceConfig(f"s{i}", f"S{i}", "http://x/h", timeout=5.0) for i in range(5))
     assert Checker(many, Store(":memory:"), 8).worst_case_run() == 2 * (2 * 5.0 + RETRY_DELAY)
+
+
+def test_a_service_checked_at_the_start_of_one_slow_run_and_the_end_of_the_next_is_not_stale() -> None:
+    # 15 s timeouts on both legs: a run can take 2 * 30 + 3 = 63 s. Checked first in one run and last
+    # in the next, the same service is 63 + 45 + 63 = 171 s apart.
+    store = Store(":memory:")
+    svc = ServiceConfig("a", "A", "http://a/h", timeout=15.0, public_url="https://a.example.com/")
+    store.record("a", NOW - 171, False, None, "timeout")
+    store.record("a", NOW, False, None, "timeout")
+    checker = Checker((svc,), store, 8)
+    builder = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW + 170)
+    (doc,) = builder.build()["services"]
+    assert doc["state"] == "down"
+    assert doc["no_data_s_24h"] == 0
+
+
+def test_down_since_is_marked_when_it_reaches_back_past_the_history() -> None:
+    svc = _doc_for([(NOW - 100, False, None, "timeout"), (NOW - 50, False, None, "timeout")])
+    assert svc["down_since"] == NOW - 100
+    assert svc["down_since_before"] is True
+    svc = _doc_for([(NOW - 200, True, 5.0, ""), (NOW - 50, False, None, "timeout")])
+    assert svc["down_since_before"] is False

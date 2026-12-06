@@ -18,7 +18,7 @@ def test_latest_and_uptime() -> None:
     assert last is not None
     assert last.ok
     assert last.latency_ms == 30.0
-    assert s.uptime_pct("a", NOW, DAY) == 66.67
+    assert s.uptime_pct("a", NOW, DAY) == 66.6
     assert s.avg_latency("a", NOW, DAY) == 20.0
     assert s.uptime_pct("other", NOW, DAY) is None
 
@@ -71,7 +71,7 @@ def test_bucket_boundaries() -> None:
     assert bars[0] == (1, 0)
     assert bars[-1] == (2, 1)
     assert sum(b is not None for b in bars) == 2
-    assert s.uptime_pct("a", NOW, DAY) == 66.67
+    assert s.uptime_pct("a", NOW, DAY) == 66.6
 
 
 def _every(s: Store, start: float, end: float, step: float = 45.0, ok: bool = True) -> None:
@@ -130,4 +130,22 @@ def test_failing_since_is_the_first_failure_of_the_current_streak() -> None:
     assert s.failing_since("a") is None
     s.record("a", NOW - 100, False, None, "HTTP 502")
     s.record("a", NOW - 50, False, None, "HTTP 502")
-    assert s.failing_since("a") == NOW - 100
+    assert s.failing_since("a") == (NOW - 100, False)
+
+
+def test_uptime_is_never_rounded_up_to_100() -> None:
+    s = Store(":memory:")
+    for i in range(5000):
+        s.record("a", NOW - 1 - i, i != 0, 5.0)  # one failed check in 5000: 99.98 %
+    assert s.uptime_pct("a", NOW, DAY) == 99.9
+
+
+def test_failing_since_says_when_the_streak_reaches_back_past_the_history() -> None:
+    s = Store(":memory:")
+    s.record("a", NOW - 100, False, None, "timeout")
+    s.record("a", NOW - 50, False, None, "timeout")
+    # no passing check on record at all: the outage may have begun before the oldest kept row
+    assert s.failing_since("a") == (NOW - 100, True)
+    s.record("a", NOW - 40, True, 5.0)
+    s.record("a", NOW - 30, False, None, "timeout")
+    assert s.failing_since("a") == (NOW - 30, False)

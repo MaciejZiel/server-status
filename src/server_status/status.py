@@ -202,7 +202,9 @@ class StatusBuilder:
         # Checks closer together than this are continuous coverage; a longer silence means the status
         # server itself was not running, and a result that old is not shown as current. The next run
         # starts an interval after the last one ends, so slow services stretch the normal spacing.
-        self._max_gap = max(3 * check_interval, 120, check_interval + checker.worst_case_run())
+        # A service checked at the start of one slow run and at the end of the next is two run times
+        # plus the interval apart.
+        self._max_gap = max(3 * check_interval, 120, check_interval + 2 * checker.worst_case_run())
 
     def build(self) -> dict[str, Any]:
         """The public document."""
@@ -251,6 +253,7 @@ class StatusBuilder:
             state = "up"
         else:
             state = "down"
+        failing = self._store.failing_since(svc.id) if state == "down" else None
         gaps_24h = self._store.gaps(svc.id, now, DAY, max_gap)
         gaps_7d = self._store.gaps(svc.id, now, 7 * DAY, max_gap)
         return {
@@ -264,7 +267,8 @@ class StatusBuilder:
             if last and last.ok and last.latency_ms is not None
             else None,
             "error": (last.error if admin else public_error(last.error)) if last and not last.ok else "",
-            "down_since": self._store.failing_since(svc.id) if state == "down" else None,
+            "down_since": failing[0] if failing else None,
+            "down_since_before": failing[1] if failing else False,
             "checked_at": last.ts if last else None,
             "avg_latency_ms_24h": self._store.avg_latency(svc.id, now, DAY),
             "uptime_24h": self._store.uptime_pct(svc.id, now, DAY),
