@@ -356,7 +356,9 @@ def test_an_up_service_has_a_latency_and_no_down_since() -> None:
 
 def test_time_without_data_is_reported_next_to_uptime() -> None:
     # checks a day ago, then nothing until the last hour: the hole is a gap, not uptime
-    rows = [(NOW - DAY - 3600 + 45 * i, True, 5.0, "") for i in range(80)]
+    rows: list[tuple[float, bool, float | None, str]] = [
+        (NOW - DAY - 3600 + 45 * i, True, 5.0, "") for i in range(80)
+    ]
     rows += [(NOW - 3600 + 45 * i, True, 5.0, "") for i in range(81)]
     svc = _doc_for(rows)
     assert svc["uptime_24h"] == 100.0
