@@ -140,6 +140,7 @@ def make_server(
         for name in ("admin.html", "login.html"):
             admin_pages[name] = render(name)
     cookie_path = base_path or "/"
+    untrusted_header_seen = threading.Event()
     index_bytes = render("index.html").encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -258,9 +259,14 @@ def make_server(
                 admin.logout(self._session())
                 self._redirect("/admin/login", self._cookie("", 0))
                 return
-            client = client_key(
-                self.headers.get("CF-Connecting-IP"), self.client_address[0], trust_cf_connecting_ip
-            )
+            forwarded = self.headers.get("CF-Connecting-IP")
+            if forwarded and not trust_cf_connecting_ip and not untrusted_header_seen.is_set():
+                untrusted_header_seen.set()
+                log.warning(
+                    "login request carries CF-Connecting-IP, but SERVER_STATUS_TRUST_CF_CONNECTING_IP is "
+                    "not set: all visitors share one login limit, so anybody can lock the login for a while"
+                )
+            client = client_key(forwarded, self.client_address[0], trust_cf_connecting_ip)
             outcome, detail = admin.login(client, (form.get("token") or [""])[0])
             if outcome == "ok":
                 self._redirect("/admin", self._cookie(str(detail), admin.session_ttl))

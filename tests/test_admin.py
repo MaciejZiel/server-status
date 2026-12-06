@@ -375,3 +375,13 @@ def test_ipv6_visitors_are_limited_per_64_block() -> None:
     assert a == b == "2001:db8:1:2::/64"
     assert other != a
     assert client_key(None, "2001:db8::5", trust_forwarded=False) == "2001:db8::/64"
+
+
+def test_untrusted_tunnel_header_is_logged_once(
+    addr_untrusted: tuple[str, int], caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="server_status.server"):
+        _login(addr_untrusted, "bad-" + "z" * 40, "198.51.100.1")
+        _login(addr_untrusted, "bad-" + "z" * 40, "198.51.100.2")
+    warnings = [r for r in caplog.records if "SERVER_STATUS_TRUST_CF_CONNECTING_IP" in r.getMessage()]
+    assert len(warnings) == 1

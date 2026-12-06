@@ -155,9 +155,15 @@ for 5 seconds, so the page cannot be used to make the server do work.
 pkg install python git
 git clone https://github.com/MaciejZiel/server-status ~/server-status && cd ~/server-status
 cp services.example.toml services.toml
-cp deploy/termux/env.example deploy/termux/env
+cp deploy/termux/env.example deploy/termux/env   # keep SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes behind the tunnel
 sh deploy/termux/start.sh                     # loads env, takes a wake lock, runs python -m server_status
 ```
+
+The example env assumes this setup: Cloudflare Tunnel to nginx to the app, all on the phone. It sets
+`SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes`, so the login limit is per visitor. Without it every request comes from
+127.0.0.1, all visitors share one limit and anybody can lock the login for five minutes with five bad tokens
+(the app logs a warning the first time it sees the header untrusted). Drop the line only if nginx is reachable
+other than through the tunnel.
 
 For autostart, copy `deploy/termux/boot-server-status` to `~/.termux/boot/server-status` (Termux:Boot) and `chmod +x` it.
 The service binds to 127.0.0.1 and closes connections idle for 10 s, at most 64 at a time. nginx in front:
