@@ -242,6 +242,8 @@
 
   function setBanner(state, text) {
     const banner = $("banner");
+    // A live region: rewrite it only when something changed, or a screen reader repeats it every 15 s.
+    if (banner.dataset.state === state && banner.textContent === text) return;
     banner.dataset.state = state;
     banner.replaceChildren(icon(state), h("span", "", text));
   }

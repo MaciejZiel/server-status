@@ -22,11 +22,12 @@ Role-named custom properties in `:root`, redefined for dark (system preference o
 | `--line` | `#dedad1` | `#33312c` | hairlines between rows |
 | `--soft` | `#ece9e1` | `#24221f` | hover fill |
 | `--up` / `--up-bar` | `#1d7a4a` / `#2e9a62` | `#5cc98f` / `#3fae72` | state text / bar fill |
-| `--partial` / `--partial-bar` | `#985b00` / `#b9781a` | `#e8b04e` / `#c98d26` | some failed checks |
-| `--down` / `--down-bar` | `#b4302a` / `#d2453b` | `#f2786b` / `#d4513f` | down |
-| `--hatch` | `#b3ad9e` | `#5e5a52` | no-data hatching, scrollbar, link underline |
+| `--partial` / `--partial-bar` | `#985b00` / `#8f5a00` | `#e8b04e` / `#f2c46a` | some failed checks |
+| `--down` / `--down-bar` | `#b4302a` / `#7f1d16` | `#f2786b` / `#d8503d` | down |
+| `--hatch` | `#8f897d` | `#7a756c` | no-data hatching, scrollbar, link underline |
 
-State text colours are at least 4.5:1 on `--bg`; bar fills at least 3:1 (graphical objects).
+State text colours are at least 4.5:1 on `--bg`; bar fills and the hatch at least 3:1 (graphical objects).
+The three bar fills also differ from each other in lightness by at least 1.5:1, so they do not rely on hue.
 
 ## Type
 

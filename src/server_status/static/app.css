@@ -1,28 +1,30 @@
 /* Warm paper and ink rather than a blue-black dashboard: the page is mostly text and bars. The only
-   saturated colours are the three states, and each of them always comes with a word or an icon. */
+   saturated colours are the three states, and each of them always comes with a word or an icon.
+   The bar fills also differ in lightness (up, partial, down are at least 1.5:1 apart, and 3:1 against
+   the page), so they stay distinguishable without telling hues apart. */
 :root {
   --bg: #f7f6f2; --ink: #1f1e1b; --muted: #5d5a53; --line: #dedad1; --soft: #ece9e1;
   --up: #1d7a4a; --up-bar: #2e9a62;
-  --partial: #985b00; --partial-bar: #b9781a;
-  --down: #b4302a; --down-bar: #d2453b;
-  --hatch: #b3ad9e; --focus: #1f1e1b;
+  --partial: #985b00; --partial-bar: #8f5a00;
+  --down: #b4302a; --down-bar: #7f1d16;
+  --hatch: #8f897d; --focus: #1f1e1b;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
   --bg: #171614; --ink: #ebe9e3; --muted: #a39f96; --line: #33312c; --soft: #24221f;
   --up: #5cc98f; --up-bar: #3fae72;
-  --partial: #e8b04e; --partial-bar: #c98d26;
-  --down: #f2786b; --down-bar: #d4513f;
-  --hatch: #5e5a52; --focus: #ebe9e3;
+  --partial: #e8b04e; --partial-bar: #f2c46a;
+  --down: #f2786b; --down-bar: #d8503d;
+  --hatch: #7a756c; --focus: #ebe9e3;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #171614; --ink: #ebe9e3; --muted: #a39f96; --line: #33312c; --soft: #24221f;
     --up: #5cc98f; --up-bar: #3fae72;
-    --partial: #e8b04e; --partial-bar: #c98d26;
-    --down: #f2786b; --down-bar: #d4513f;
-    --hatch: #5e5a52; --focus: #ebe9e3;
+    --partial: #e8b04e; --partial-bar: #f2c46a;
+    --down: #f2786b; --down-bar: #d8503d;
+    --hatch: #7a756c; --focus: #ebe9e3;
     color-scheme: dark;
   }
 }
