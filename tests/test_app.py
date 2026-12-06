@@ -363,3 +363,27 @@ def test_time_without_data_is_reported_next_to_uptime() -> None:
     assert 23 * 3600 - 60 <= svc["no_data_s_24h"] <= 23 * 3600 + 60
     hatched = [b for b in svc["bars_24h"] if b is None or b["coverage"] < 1]
     assert len(hatched) == 23
+
+
+def test_slow_services_do_not_turn_a_running_server_into_gaps() -> None:
+    # 30 s timeouts on both legs plus a retry: one run can take about two minutes
+    store = Store(":memory:")
+    svc = ServiceConfig("a", "A", "http://a/h", timeout=30.0, public_url="https://a.example.com/")
+    for i in range(30):
+        store.record("a", NOW - 160 * (29 - i), True, 5.0)
+    checker = Checker((svc,), store, 8, retry_delay=0)
+    builder = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW + 150)
+    (doc,) = builder.build()["services"]
+    assert doc["state"] == "up"
+    assert doc["no_data_s_24h"] == 0
+
+
+def test_worst_case_run_counts_both_legs_the_retry_and_the_pool() -> None:
+    from server_status.checker import RETRY_DELAY
+
+    slow = ServiceConfig("a", "A", "http://a/h", timeout=30.0, public_url="https://a.example.com/")
+    fast = ServiceConfig("b", "B", "http://b/h", timeout=5.0)
+    assert Checker((slow, fast), Store(":memory:"), 8).worst_case_run() == 2 * 60.0 + RETRY_DELAY
+    # five services on four workers: the fifth waits for one of the first four
+    many = tuple(ServiceConfig(f"s{i}", f"S{i}", "http://x/h", timeout=5.0) for i in range(5))
+    assert Checker(many, Store(":memory:"), 8).worst_case_run() == 2 * (2 * 5.0 + RETRY_DELAY)

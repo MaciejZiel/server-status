@@ -199,6 +199,10 @@ class StatusBuilder:
         self._store = store
         self._interval = check_interval
         self._clock = clock
+        # Checks closer together than this are continuous coverage; a longer silence means the status
+        # server itself was not running, and a result that old is not shown as current. The next run
+        # starts an interval after the last one ends, so slow services stretch the normal spacing.
+        self._max_gap = max(3 * check_interval, 120, check_interval + checker.worst_case_run())
 
     def build(self) -> dict[str, Any]:
         """The public document."""
@@ -240,9 +244,7 @@ class StatusBuilder:
 
     def _service(self, svc: Any, now: float, admin: bool = False) -> dict[str, Any]:
         last = self._store.latest(svc.id)
-        # Checks closer together than this are continuous coverage; a longer silence means the
-        # status server itself was not running, and the result is too old to show as current.
-        max_gap = max(3 * self._interval, 120)
+        max_gap = self._max_gap
         if last is None or now - last.ts > max_gap:
             state = "unknown"
         elif last.ok:
