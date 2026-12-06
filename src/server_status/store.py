@@ -32,7 +32,11 @@ class Store:
                 "service TEXT NOT NULL, ts REAL NOT NULL, ok INTEGER NOT NULL, "
                 "latency_ms REAL, error TEXT NOT NULL DEFAULT '')"
             )
-            self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ts ON checks(service, ts)")
+            # (service, ts, ok) answers the window queries from the index alone; (service, ok) finds the
+            # latest row and the last passing one without a scan. They replace the older (service, ts).
+            self._db.execute("DROP INDEX IF EXISTS checks_service_ts")
+            self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ts_ok ON checks(service, ts, ok)")
+            self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ok ON checks(service, ok)")
             self._db.commit()
 
     def close(self) -> None:
@@ -58,7 +62,10 @@ class Store:
             row = self._db.execute(
                 # Insertion order, not ts: a wall clock that jumped forward and back must not
                 # leave a stale "future" row as the latest result.
-                "SELECT ts, ok, latency_ms, error FROM checks WHERE service=? ORDER BY rowid DESC LIMIT 1",
+                # The highest rowid of either result, each found through the (service, ok) index.
+                "SELECT ts, ok, latency_ms, error FROM checks WHERE rowid = (SELECT MAX(m) FROM ("
+                "SELECT MAX(rowid) AS m FROM checks WHERE service=?1 AND ok=0 UNION ALL "
+                "SELECT MAX(rowid) FROM checks WHERE service=?1 AND ok=1))",
                 (service,),
             ).fetchone()
         return CheckRow(row[0], bool(row[1]), row[2], row[3]) if row else None

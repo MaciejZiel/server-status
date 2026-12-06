@@ -254,8 +254,8 @@ class StatusBuilder:
         else:
             state = "down"
         failing = self._store.failing_since(svc.id) if state == "down" else None
-        gaps_24h = self._store.gaps(svc.id, now, DAY, max_gap)
         gaps_7d = self._store.gaps(svc.id, now, 7 * DAY, max_gap)
+        gaps_24h = [(max(begin, now - DAY), end) for begin, end in gaps_7d if end > now - DAY]
         return {
             "id": svc.id,
             "name": svc.name,

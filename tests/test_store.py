@@ -149,3 +149,23 @@ def test_failing_since_says_when_the_streak_reaches_back_past_the_history() -> N
     s.record("a", NOW - 40, True, 5.0)
     s.record("a", NOW - 30, False, None, "timeout")
     assert s.failing_since("a") == (NOW - 30, False)
+
+
+def test_an_existing_database_gets_the_new_indexes(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.sqlite"
+    with sqlite3.connect(path) as db:  # the schema as released before the covering indexes
+        db.execute(
+            "CREATE TABLE checks (service TEXT NOT NULL, ts REAL NOT NULL, ok INTEGER NOT NULL, "
+            "latency_ms REAL, error TEXT NOT NULL DEFAULT '')"
+        )
+        db.execute("CREATE INDEX checks_service_ts ON checks(service, ts)")
+        db.execute("INSERT INTO checks VALUES ('a', 1.0, 1, 5.0, '')")
+    Store(path).close()
+    with sqlite3.connect(path) as db:
+        names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert names == {"checks_service_ts_ok", "checks_service_ok"}
+    latest = Store(path).latest("a")
+    assert latest is not None
+    assert latest.ok
