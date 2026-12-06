@@ -123,7 +123,6 @@
   // ---- services ---------------------------------------------------------------
   const STATE_WORD = { up: "Up", down: "Down", unknown: "No recent data" };
   const ORDER = { down: 0, unknown: 1, up: 2 };
-  const LEVEL_WORD = { up: "no failed checks", partial: "some checks failed", down: "down most of the time" };
 
   function history(span, buckets, pct, noData, generatedAt) {
     const hours = span === "24h" ? 24 : 7 * 24;
@@ -149,7 +148,7 @@
     });
     const unit = span === "24h" ? "hours" : "six-hour blocks";
     const summary = [
-      `${counts.up} ${unit} ${LEVEL_WORD.up}`,
+      `${counts.up} ${unit} with no failed checks`,
       counts.partial && `${counts.partial} with some failed checks`,
       counts.down && `${counts.down} mostly down`,
       counts.none && `${counts.none} without data`,
