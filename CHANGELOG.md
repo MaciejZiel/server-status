@@ -16,7 +16,7 @@
 - The blurred placeholder host cards on the public page and the `extra` list in the public JSON.
 
 ### Fixed
-- The page, login and administrator pages now load `app.js` and `app.css` with a content hash in the URL, so a browser or CDN
+- The page, login and administrator pages load `app.js` and `app.css` with a content hash in the URL, so a browser or CDN
   that cached an older copy picks up a new deploy immediately.
 
 ### Added
