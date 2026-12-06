@@ -148,10 +148,20 @@ def client_key(forwarded: str | None, peer: str, trust_forwarded: bool) -> str:
     """
     if trust_forwarded and forwarded and _is_loopback(peer):
         try:
-            return str(ipaddress.ip_address(forwarded.strip()))
+            return _visitor(ipaddress.ip_address(forwarded.strip()))
         except ValueError:
             pass
-    return peer
+    try:
+        return _visitor(ipaddress.ip_address(peer))
+    except ValueError:
+        return peer
+
+
+def _visitor(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
+    """An IPv4 address, or the /64 of an IPv6 one: a single client usually owns the whole block."""
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
 
 
 def _is_loopback(address: str) -> bool:

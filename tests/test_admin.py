@@ -365,3 +365,13 @@ def test_token_never_appears_in_logs_or_responses(
     assert TOKEN not in caplog.text
     assert wrong not in caplog.text
     assert "login failed" in caplog.text  # failures are logged, without the secret
+
+
+def test_ipv6_visitors_are_limited_per_64_block() -> None:
+    # one IPv6 client owns a whole /64 and could take a fresh address for every attempt
+    a = client_key("2001:db8:1:2::10", "127.0.0.1", trust_forwarded=True)
+    b = client_key("2001:db8:1:2:ffff::99", "127.0.0.1", trust_forwarded=True)
+    other = client_key("2001:db8:1:3::10", "127.0.0.1", trust_forwarded=True)
+    assert a == b == "2001:db8:1:2::/64"
+    assert other != a
+    assert client_key(None, "2001:db8::5", trust_forwarded=False) == "2001:db8::/64"
