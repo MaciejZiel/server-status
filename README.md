@@ -12,7 +12,7 @@ Live: [status.maciejzielinski.dev](https://status.maciejzielinski.dev)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark.png">
-  <img src="docs/screenshots/desktop-light.png" width="860" alt="The status page: Undercut is down behind its public URL since 12:18, the other four services are up; each row has 24 hour and 7 day bars, and the 7 day bars show a four-hour stretch without data">
+  <img src="docs/screenshots/desktop-light.png" width="860" alt="The status page: Undercut is down behind its public URL, the other four services are up; each row has 24 hour and 7 day bars, and the 7 day bars show a four-hour stretch without data">
 </picture>
 
 <img src="docs/screenshots/mobile-dark.png" width="260" alt="The same page on a phone, dark theme">
@@ -23,7 +23,7 @@ four hours with the status server switched off), invented host figures.</sub>
 ## What it shows, and how it stays honest
 
 - **Services first**, failing ones on top. Each row says Up, Down or No recent data in words and with an icon.
-  A down service shows the reason and since when (`public URL: HTTP 502 · since 12:18 (3 h)`), not a latency.
+  A down service shows the reason and since when (`public URL: HTTP 502 · since 12:28 (3 h)`), not a latency.
 - **A failed check is retried once** after 3 s and only the second result is stored. Before this, one dropped request
   painted a whole hour amber.
 - **Bars come from counts.** A segment is green with no failed checks, amber with some, red when at least half failed.
