@@ -48,10 +48,17 @@ def _builder() -> StatusBuilder:
     return StatusBuilder("Test page", sampler, checker, store, 45.0, clock=lambda: NOW + 1)
 
 
-def _start(admin: AdminAuth | None, base: str = "") -> Iterator[tuple[str, int]]:
+def _start(admin: AdminAuth | None, base: str = "", trust_cf: bool = True) -> Iterator[tuple[str, int]]:
     builder = _builder()
     server = make_server(
-        "127.0.0.1", 0, base, builder.build, "Test", admin=admin, build_admin=builder.build_admin
+        "127.0.0.1",
+        0,
+        base,
+        builder.build,
+        "Test",
+        admin=admin,
+        build_admin=builder.build_admin,
+        trust_cf_connecting_ip=trust_cf,
     )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield "127.0.0.1", server.server_address[1]
@@ -62,6 +69,11 @@ def _start(admin: AdminAuth | None, base: str = "") -> Iterator[tuple[str, int]]
 @pytest.fixture
 def addr() -> Iterator[tuple[str, int]]:
     yield from _start(AdminAuth(TOKEN))
+
+
+@pytest.fixture
+def addr_untrusted() -> Iterator[tuple[str, int]]:
+    yield from _start(AdminAuth(TOKEN), trust_cf=False)
 
 
 @pytest.fixture
@@ -296,9 +308,26 @@ def test_rate_limiter_window_and_bounded_table() -> None:
 
 
 def test_client_key_ignores_garbage_headers() -> None:
-    assert client_key("203.0.113.9", "127.0.0.1") == "203.0.113.9"
-    assert client_key("not an ip" * 50, "127.0.0.1") == "127.0.0.1"
-    assert client_key(None, "127.0.0.1") == "127.0.0.1"
+    assert client_key("203.0.113.9", "127.0.0.1", trust_forwarded=True) == "203.0.113.9"
+    assert client_key("not an ip" * 50, "127.0.0.1", trust_forwarded=True) == "127.0.0.1"
+    assert client_key(None, "127.0.0.1", trust_forwarded=True) == "127.0.0.1"
+
+
+def test_client_key_ignores_the_header_unless_trusted() -> None:
+    assert client_key("203.0.113.9", "127.0.0.1", trust_forwarded=False) == "127.0.0.1"
+
+
+def test_client_key_trusts_the_header_only_from_a_local_proxy() -> None:
+    # nginx and cloudflared run on the same machine; anybody else could have written the header
+    assert client_key("203.0.113.9", "::1", trust_forwarded=True) == "203.0.113.9"
+    assert client_key("203.0.113.9", "192.0.2.50", trust_forwarded=True) == "192.0.2.50"
+
+
+def test_untrusted_header_cannot_dodge_the_login_limit(addr_untrusted: tuple[str, int]) -> None:
+    for i in range(5):
+        assert _login(addr_untrusted, "bad-" + "z" * 40, f"198.51.100.{i}")[0] == 401
+    # a fresh made-up address does not buy another attempt
+    assert _login(addr_untrusted, "bad-" + "z" * 40, "198.51.100.99")[0] == 429
 
 
 # ---- sessions ------------------------------------------------------------------------------

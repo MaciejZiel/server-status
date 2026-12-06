@@ -74,6 +74,7 @@ class Settings:
     retention_days: int = 8
     storage_path: str = "~"
     title: str = "Home server status"
+    trust_cf_connecting_ip: bool = False
     services: tuple[ServiceConfig, ...] = field(default=(), compare=False)
 
     @classmethod
@@ -105,7 +106,17 @@ class Settings:
             retention_days=retention,
             storage_path=get("STORAGE_PATH", "~"),
             title=get("TITLE", "Home server status"),
+            trust_cf_connecting_ip=_flag(get("TRUST_CF_CONNECTING_IP", ""), "TRUST_CF_CONNECTING_IP"),
         )
+
+
+def _flag(value: str, name: str) -> bool:
+    value = value.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("", "0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{ENV_PREFIX}{name} must be yes or no, got {value!r}")
 
 
 _BASE_PATH = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*")

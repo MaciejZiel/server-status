@@ -135,3 +135,12 @@ def test_public_url_is_optional_and_validated() -> None:
         parse_services(
             {"services": [{"name": "C", "health_url": "http://x/h", "public_url": "b.example.com"}]}
         )
+
+
+def test_cf_connecting_ip_is_ignored_unless_switched_on() -> None:
+    assert Settings.from_env({}).trust_cf_connecting_ip is False
+    on = Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "yes"})
+    assert on.trust_cf_connecting_ip is True
+    assert Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "0"}).trust_cf_connecting_ip is False
+    with pytest.raises(ConfigError, match="TRUST_CF_CONNECTING_IP"):
+        Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "maybe"})

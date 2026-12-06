@@ -115,8 +115,12 @@ def make_server(
     max_connections: int = MAX_CONNECTIONS,
     admin: AdminAuth | None = None,
     build_admin: Callable[[], dict[str, Any]] | None = None,
+    trust_cf_connecting_ip: bool = False,
 ) -> StatusHTTPServer:
-    """`admin` and `build_admin` together switch the administrator view on; without them it is a 404."""
+    """`admin` and `build_admin` together switch the administrator view on; without them it is a 404.
+
+    `trust_cf_connecting_ip`: key the login limit on Cloudflare's visitor header (see client_key).
+    """
     api = CachedJson(build)
     admin_api = CachedJson(build_admin) if admin and build_admin else None
     admin_enabled = admin_api is not None
@@ -254,7 +258,9 @@ def make_server(
                 admin.logout(self._session())
                 self._redirect("/admin/login", self._cookie("", 0))
                 return
-            client = client_key(self.headers.get("CF-Connecting-IP"), self.client_address[0])
+            client = client_key(
+                self.headers.get("CF-Connecting-IP"), self.client_address[0], trust_cf_connecting_ip
+            )
             outcome, detail = admin.login(client, (form.get("token") or [""])[0])
             if outcome == "ok":
                 self._redirect("/admin", self._cookie(str(detail), admin.session_ttl))
