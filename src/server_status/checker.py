@@ -21,6 +21,9 @@ from .store import Store
 log = logging.getLogger(__name__)
 MAX_BODY = 256 * 1024
 PRUNE_EVERY = 3600.0
+# A failed check is tried once more after this many seconds before it is recorded. One dropped
+# request (a busy phone, a reconnecting Wi-Fi) is not an outage; two in a row a few seconds apart is.
+RETRY_DELAY = 3.0
 USER_AGENT = f"server-status/{__version__} (+https://github.com/MaciejZiel/server-status)"
 
 
@@ -111,6 +114,8 @@ class Checker:
         health: Callable[[str, float], CheckResult] = check_health,
         metrics: Callable[[ServiceConfig], list[dict[str, object]] | None] = fetch_metrics,
         clock: Callable[[], float] = time.time,
+        retry_delay: float = RETRY_DELAY,
+        sleep: Callable[[float], object] = time.sleep,
     ) -> None:
         self.services = services
         self._store = store
@@ -118,12 +123,17 @@ class Checker:
         self._health = health
         self._metrics = metrics
         self._clock = clock
+        self._retry_delay = retry_delay
+        self._sleep = sleep
         self._lock = threading.Lock()
         self._metric_values: dict[str, list[dict[str, object]]] = {}
         self._next_prune = 0.0
 
     def _check_one(self, svc: ServiceConfig) -> None:
         result = self._health(svc.health_url, svc.timeout)
+        if not result.ok:
+            self._sleep(self._retry_delay)
+            result = self._health(svc.health_url, svc.timeout)
         self._store.record(svc.id, self._clock(), result.ok, result.latency_ms, result.error)
         if svc.metrics_url and svc.metrics:
             values = self._metrics(svc)

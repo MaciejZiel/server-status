@@ -31,7 +31,7 @@ def _health(url: str, timeout: float) -> CheckResult:
 def _builder() -> StatusBuilder:
     store = Store(":memory:")
     services = (ServiceConfig("good", "Good", "http://good/h"), ServiceConfig("bad", "Bad", "http://bad/h"))
-    checker = Checker(services, store, 8, health=_health, clock=lambda: NOW)
+    checker = Checker(services, store, 8, health=_health, clock=lambda: NOW, retry_delay=0)
     checker.run_once()
     readers = HostReaders(
         battery=lambda: Battery(87.0, "charging", 43.5),

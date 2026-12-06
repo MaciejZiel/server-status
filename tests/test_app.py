@@ -36,7 +36,7 @@ def builder() -> StatusBuilder:
         ServiceConfig("good", "Good", "http://good/h", link="https://example.com"),
         ServiceConfig("bad", "Bad", "http://bad/h"),
     )
-    checker = Checker(services, store, 8, health=_fake_health, clock=lambda: NOW)
+    checker = Checker(services, store, 8, health=_fake_health, clock=lambda: NOW, retry_delay=0)
     checker.run_once()
     readers = HostReaders(battery=lambda: Battery(50.0, "discharging", 31.0))
     sampler = HostSampler(readers)
@@ -141,7 +141,7 @@ def test_down_service_error_is_generic_even_for_old_rows() -> None:
 
     store = Store(":memory:")
     services = (ServiceConfig("old", "Old", "http://old/h"), ServiceConfig("new", "New", "http://new/h"))
-    checker = Checker(services, store, 8, health=health, clock=lambda: NOW)
+    checker = Checker(services, store, 8, health=health, clock=lambda: NOW, retry_delay=0)
     checker.run_once()
     doc = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW + 1).build()
     errors = {s["id"]: s["error"] for s in doc["services"]}
