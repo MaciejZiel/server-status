@@ -43,22 +43,11 @@ def _percent(used: object, total: object) -> int | None:
     return _round_to(100 * used / total, 5)
 
 
-# Shown blurred on the public page so the layout matches the administrator view. Fixed made-up
-# numbers: nothing here is derived from the host, so removing the blur reveals nothing.
-PLACEHOLDER_CARDS: tuple[dict[str, Any], ...] = (
-    {"label": "Power", "value": "76", "unit": "%", "sub": "details hidden", "pct": 76, "low": True},
-    {"label": "Temperature", "value": "31.0", "unit": "\u00b0C", "sub": "details hidden"},
-    {"label": "Load", "value": "0.42", "unit": "", "sub": "details hidden"},
-    {"label": "Network", "value": "1.2 MB/s", "unit": "down", "sub": "details hidden"},
-)
-
-
 def public_host(snapshot: dict[str, Any]) -> dict[str, Any]:
     """The part of the host snapshot that is served: coarse figures only.
 
     Uptime is floored to the hour, load and usage are rounded to 5 %. Everything else the sampler
-    collects (exact bytes, cores, load, network, power, temperature) is never published; the extra
-    cards are fixed placeholders.
+    collects (exact bytes, cores, load, network, power, temperature) is never published.
     """
     uptime = snapshot.get("uptime_s")
     cpu = snapshot.get("cpu") or {}
@@ -69,7 +58,6 @@ def public_host(snapshot: dict[str, Any]) -> dict[str, Any]:
         "cpu_percent": _round_to(cpu.get("percent"), 5),
         "memory_percent": _percent(mem.get("used"), mem.get("total")),
         "storage_percent": _percent(disk.get("used"), disk.get("total")),
-        "extra": [{**card, "placeholder": True} for card in PLACEHOLDER_CARDS],
     }
 
 

@@ -87,10 +87,8 @@ def test_status_document(addr: tuple[str, int]) -> None:
     assert len(good["bars_7d"]) == 28
     assert bad["state"] == "down"
     assert bad["error"] == "timeout"
-    # coarse figures plus fixed placeholder cards; nothing else about the host
-    assert set(doc["host"]) == {"uptime_s", "cpu_percent", "memory_percent", "storage_percent", "extra"}
-    assert doc["host"]["extra"]
-    assert all(card["placeholder"] for card in doc["host"]["extra"])
+    # coarse figures only; nothing else about the host, not even placeholders
+    assert set(doc["host"]) == {"uptime_s", "cpu_percent", "memory_percent", "storage_percent"}
 
 
 def test_no_secrets_in_document(addr: tuple[str, int]) -> None:
@@ -111,19 +109,13 @@ def test_public_host_rounds_and_drops() -> None:
         "network": {"rx_bps": 1234.0, "tx_bps": 5.0},
     }
     host = public_host(snap)
-    extra = host.pop("extra")
     assert host == {
         "uptime_s": 187_200,  # 52 h
         "cpu_percent": 35,
         "memory_percent": 65,
         "storage_percent": 100,
     }
-    # placeholders are constants: they do not change with the sampled values
-    assert extra == public_host({})["extra"]
-    assert "80.0" not in str(extra)
-    empty = public_host({})
-    empty.pop("extra")
-    assert empty == {
+    assert public_host({}) == {
         "uptime_s": None,
         "cpu_percent": None,
         "memory_percent": None,

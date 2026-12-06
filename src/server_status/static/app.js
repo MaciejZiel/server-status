@@ -39,22 +39,15 @@
   // `low` = a meter where a small value is the bad one (a charge level).
   const lowLevel = (pct) => (pct <= 15 ? "bad" : pct <= 30 ? "warn" : "");
 
-  function stat(label, value, unit, sub, pct, low, blurred) {
+  function stat(label, value, unit, sub, pct, low) {
     const card = h("div", "card");
     card.append(h("div", "label", label));
     const v = h("div", "value num", value);
     if (unit) v.append(" ", h("small", "", unit));
     const s = h("div", "sub num", sub || "");
     card.append(v, s);
-    if (blurred) {
-      // Placeholder figures: hidden from assistive technology so they are not read out as real data.
-      v.classList.add("blurred");
-      s.classList.add("blurred");
-      v.setAttribute("aria-hidden", "true");
-      s.setAttribute("aria-hidden", "true");
-    }
     if (pct !== null && pct !== undefined) {
-      const m = h("div", "meter" + (blurred ? " blurred" : ""), null, { role: "presentation" });
+      const m = h("div", "meter", null, { role: "presentation" });
       const bar = h("i", low ? lowLevel(pct) : level(pct));
       bar.style.setProperty("width", `${Math.max(0, Math.min(100, pct))}%`);
       m.append(bar);
@@ -79,10 +72,8 @@
     usage("Memory", host.memory_percent, sub.memory || "in use");
     usage("Storage", host.storage_percent, sub.storage || "in use");
     const extra = Array.isArray(host.extra) ? host.extra : [];
-    for (const c of extra) out.push(stat(c.label, c.value, c.unit, c.sub, c.pct, c.low, c.placeholder));
+    for (const c of extra) out.push(stat(c.label, c.value, c.unit, c.sub, c.pct, c.low));
     $("host").replaceChildren(...out);
-    const note = $("host-note");
-    if (note) note.hidden = !extra.some((c) => c.placeholder);
   }
 
   const barClass = (r) => (r === null ? "" : r >= 0.995 ? "ok" : r >= 0.9 ? "warn" : "bad");

@@ -120,14 +120,10 @@ def test_public_json_and_pages_never_contain_real_values(addr: tuple[str, int]) 
         assert LEAKY.lower() not in text
 
 
-def test_public_json_has_placeholder_cards_only(addr: tuple[str, int]) -> None:
+def test_public_json_has_no_admin_only_cards(addr: tuple[str, int]) -> None:
     doc = json.loads(_req(addr, "/api/status")[2])
-    labels = [c["label"] for c in doc["host"]["extra"]]
-    assert labels == ["Power", "Temperature", "Load", "Network"]
-    assert all(c["placeholder"] for c in doc["host"]["extra"])
+    assert "extra" not in doc["host"]
     assert doc["services"][1]["error"] == "unreachable"
-    assert b"administrator" in _req(addr, "/")[2]  # the note on the public page
-    assert b"blurred" in _req(addr, "/static/app.css")[2]
 
 
 def test_public_response_sets_no_cookie(addr: tuple[str, int]) -> None:

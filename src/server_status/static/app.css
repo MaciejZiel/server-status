@@ -79,7 +79,6 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6p
 @media (prefers-reduced-motion: reduce) { .meter > i { transition: none; } }
 .note { color: var(--muted); font-size: .8rem; margin: 10px 0 0; }
 .note a { color: inherit; }
-.blurred { filter: blur(7px); user-select: none; pointer-events: none; }
 .actions { display: flex; gap: 8px; align-items: center; }
 .actions form { margin: 0; }
 .text-btn {
