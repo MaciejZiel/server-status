@@ -1,9 +1,19 @@
+# The demo's service list: the real names, fake endpoints from tools/fake_services.py.
+
+[[services]]
+id = "portfolio"
+name = "Portfolio"
+description = "maciejzielinski.dev"
+health_url = "http://127.0.0.1:8191/portfolio/health"
+public_url = "http://127.0.0.1:8191/portfolio/public"
+link = "https://maciejzielinski.dev/"
+
 [[services]]
 id = "reroute"
 name = "Reroute"
-description = "Public transport delay observations"
+description = "Live Warsaw transit map and delay data"
 health_url = "http://127.0.0.1:8191/reroute/health"
-link = "https://example.com/reroute/"
+link = "https://reroute.maciejzielinski.dev"
 metrics_url = "http://127.0.0.1:8191/reroute/metrics"
 
 [[services.metrics]]
@@ -12,24 +22,26 @@ label = "Observations today"
 
 [[services.metrics]]
 path = "lag_s"
-label = "Lag"
+label = "Feed lag"
 unit = "s"
-
-[[services]]
-id = "live-flights"
-name = "Live Flights"
-description = "Live aircraft map"
-health_url = "http://127.0.0.1:8191/flights/health"
-link = "https://example.com/flights/"
 
 [[services]]
 id = "plan-bot"
 name = "plan-bot"
-description = "Planning assistant bot"
-health_url = "http://127.0.0.1:8191/planbot/health"
+description = "Discord timetable bot"
+health_url = "http://127.0.0.1:8191/plan-bot/health"
 
 [[services]]
-id = "pgqueue"
-name = "pgqueue demo"
-description = "PostgreSQL job queue demo"
-health_url = "http://127.0.0.1:8191/pgqueue/health"
+id = "contrail"
+name = "Contrail"
+description = "Live aircraft map"
+health_url = "http://127.0.0.1:8191/contrail/health"
+link = "https://contrail.maciejzielinski.dev"
+
+[[services]]
+id = "undercut"
+name = "Undercut"
+description = "Formula 1 stats, race analysis and prediction game"
+health_url = "http://127.0.0.1:8191/undercut/health"
+public_url = "http://127.0.0.1:8191/undercut/public"
+link = "https://undercut.maciejzielinski.dev"

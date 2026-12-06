@@ -101,8 +101,11 @@ def test_example_file_is_valid() -> None:
     from pathlib import Path
 
     root = Path(__file__).parent.parent
-    assert len(load_services(root / "services.example.toml")) == 4
-    assert len(load_services(root / "tools" / "demo-services.toml")) == 4
+    example = load_services(root / "services.example.toml")
+    assert [s.id for s in example] == ["portfolio", "reroute", "plan-bot"]
+    assert example[0].public_url
+    demo = load_services(root / "tools" / "demo-services.toml")
+    assert [s.id for s in demo] == ["portfolio", "reroute", "plan-bot", "contrail", "undercut"]
 
 
 def test_legacy_env_prefix_still_read_with_warning(caplog):

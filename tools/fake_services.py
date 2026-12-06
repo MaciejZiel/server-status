@@ -1,15 +1,15 @@
 """Local fake services for demos and screenshots (not used in production).
 
-Serves on 127.0.0.1:<port>:
-  /reroute/health, /flights/health, /planbot/health, /pgqueue/health (the last one fails)
-  /reroute/metrics   JSON with a nested counter
+Serves on 127.0.0.1:<port>, one prefix per service:
+  /<service>/health    200 for every service
+  /<service>/public    the "public address": 200, except /undercut/public, which answers 502
+  /reroute/metrics     JSON with a nested counter
 """
 
 from __future__ import annotations
 
 import json
 import sys
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -18,12 +18,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self) -> None:
-        if self.path == "/pgqueue/health":
-            self.send_error(503)
+        if self.path == "/undercut/public":
+            self.send_error(502)
             return
-        if self.path == "/flights/health":
-            time.sleep(0.12)
-        if self.path.endswith("/health"):
+        if self.path.endswith(("/health", "/public")):
             body = b'{"status":"ok"}'
         elif self.path == "/reroute/metrics":
             body = json.dumps({"observations": {"today": 48213, "total": 1904427}, "lag_s": 4.2}).encode()
