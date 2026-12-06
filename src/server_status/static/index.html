@@ -6,8 +6,9 @@
 <meta name="color-scheme" content="light dark">
 <base href="{{base}}">
 <title>{{title}}</title>
-<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Live status of the services on a small self-hosted server: current state and 24 h and 7 d history.">
+<meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#171614" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="static/favicon.ico" sizes="32x32">
 <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="static/favicon-32x32.png" type="image/png" sizes="32x32">
@@ -17,8 +18,10 @@
 </head>
 <body data-api="api/status">
 <a class="skip" href="#services">Skip to services</a>
+<div class="page">
 <header class="top">
-  <div>
+  <img class="mark" src="static/favicon.svg" width="28" height="28" alt="">
+  <div class="top-text">
     <h1>{{title}}</h1>
     <p id="banner" class="banner" data-state="unknown" role="status" aria-live="polite">Loading&hellip;</p>
   </div>
@@ -26,20 +29,30 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
   </button>
 </header>
+<p id="host" class="host" aria-label="Host">&nbsp;</p>
 <main>
-  <section aria-labelledby="host-h">
-    <h2 id="host-h">Host</h2>
-    <div id="host" class="grid"></div>
-  </section>
-  <section aria-labelledby="services">
-    <h2 id="services">Services</h2>
-    <div id="svc" class="stack"></div>
+  <section class="services" aria-labelledby="services">
+    <div class="section-head">
+      <h2 id="services">Services</h2>
+      <p id="svc-note" class="section-note"></p>
+    </div>
+    <div class="cols" aria-hidden="true">
+      <span></span><span>Last 24 hours</span><span>Last 7 days</span>
+    </div>
+    <ol id="svc" class="svc-list"><li class="empty">Loading the latest checks&hellip;</li></ol>
+    <div class="cols axis-row" aria-hidden="true">
+      <span></span>
+      <span class="axis"><span>24 h ago</span><span>now</span></span>
+      <span class="axis"><span>7 d ago</span><span>now</span></span>
+    </div>
   </section>
 </main>
-<footer>
-  <span id="updated">&nbsp;</span>
-  <span>Read-only &middot; refreshes every 15 s</span>
+<footer class="foot">
+  <p id="updated">&nbsp;</p>
+  <p>This page runs on the server it describes. When that server is off, nothing is recorded and the bars show the stretch as &ldquo;no data&rdquo;.</p>
+  <p>Read-only &middot; refreshes every 15 s &middot; <a href="https://github.com/MaciejZiel/server-status">source</a></p>
 </footer>
-<noscript><p class="noscript">This page needs JavaScript to show live data.</p></noscript>
+<noscript><p class="noscript">This page needs JavaScript to show live data. The raw figures are at <a href="api/status">api/status</a>.</p></noscript>
+</div>
 </body>
 </html>
