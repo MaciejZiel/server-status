@@ -42,8 +42,8 @@ def main(port: int, db: str, services_file: str) -> None:
     builder = StatusBuilder("Home server status", sampler, checker, store, 45.0)
     for _ in range(3):
         sampler.sample()
-    checker.run_once()
-    # Keep checking, or every service turns into "No recent data" two minutes after start.
+    # Checks right away, then every 45 s; otherwise every service would read "No recent data"
+    # two minutes after start.
     periodic(threading.Event(), 45.0, checker.run_once, "checker")
     server = make_server(
         "127.0.0.1",

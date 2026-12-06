@@ -150,7 +150,7 @@
     const summary = [
       `${counts.up} ${unit} with no failed checks`,
       counts.partial && `${counts.partial} with some failed checks`,
-      counts.down && `${counts.down} mostly down`,
+      counts.down && `${counts.down} with at least half of the checks failed`,
       counts.none && `${counts.none} without data`,
       counts.gaps && `${counts.gaps} only partly observed`,
     ].filter(Boolean).join(", ");
@@ -227,7 +227,12 @@
       case "down": return ["down", total === 1 ? "The service is down" : `All ${total} services are down`];
       case "degraded":
         return ["degraded", down.length === 1 ? `${down[0].name} is down` : `${down.length} of ${total} services are down`];
-      default: return ["unknown", total ? "Waiting for the first checks" : "No services configured"];
+      default: {
+        const up = data.summary.up || 0;
+        if (!total) return ["unknown", "No services configured"];
+        if (!up) return ["unknown", "Waiting for the first checks"];
+        return ["unknown", `${up} of ${total} services up, ${total - up} without recent data`];
+      }
     }
   }
 
