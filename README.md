@@ -34,7 +34,7 @@ four hours with the status server switched off), invented host figures.</sub>
   of them. With `public_url` set, the checker also requests the address visitors use.
 - **Host** in one line: uptime (to the hour) and CPU, memory and storage rounded to 5 %.
 
-The public JSON never contains URLs, hosts, ports, exact byte counts, load, network or battery data.
+The public JSON never contains what is checked (`health_url`, `public_url`, `metrics_url`, hosts, ports, paths), nor exact byte counts, load, network or battery data; the only URL in it is the optional `link` you configure for each service.
 A failed check is reported only as one of a fixed set of reasons (`timeout`, `connection refused`, `HTTP 502`, ...);
 `status.public_host()` and `status.public_error()` are the only places that decide what leaves the process.
 
