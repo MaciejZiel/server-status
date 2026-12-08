@@ -1,13 +1,27 @@
 # Copy to services.toml (or point SERVER_STATUS_SERVICES_FILE at it) and edit.
-# health_url: any 2xx/3xx answer counts as up. metrics_url + [[services.metrics]]
-# optionally show values from a JSON document (dotted path, list indexes allowed).
+#
+# health_url  checked from the server itself; any 2xx/3xx answer counts as up. Never sent to the browser.
+# public_url  optional: the address visitors use. Checked after health_url, so a dead tunnel or a broken
+#             nginx location shows up as "public URL: HTTP 502" instead of a green service.
+# link        optional: where the service name on the page points.
+# metrics_url + [[services.metrics]]  optional: values from a JSON document (dotted path, list indexes allowed).
+# timeout     optional, seconds (0.5 to 30, default 5).
+
+[[services]]
+id = "portfolio"
+name = "Portfolio"
+description = "Personal site"
+health_url = "http://127.0.0.1:8080/"
+public_url = "https://example.com/"
+link = "https://example.com/"
 
 [[services]]
 id = "reroute"
 name = "Reroute"
-description = "Public transport delay observations"
+description = "Live Warsaw transit map and delay data"
 health_url = "http://127.0.0.1:8081/health"
-link = "https://example.com/reroute/"
+public_url = "https://reroute.example.com/health"
+link = "https://reroute.example.com/"
 metrics_url = "http://127.0.0.1:8081/api/stats"
 
 [[services.metrics]]
@@ -16,24 +30,11 @@ label = "Observations today"
 
 [[services.metrics]]
 path = "lag_s"
-label = "Lag"
+label = "Feed lag"
 unit = "s"
-
-[[services]]
-id = "live-flights"
-name = "Live Flights"
-description = "Live aircraft map"
-health_url = "http://127.0.0.1:8082/healthz"
-link = "https://example.com/flights/"
 
 [[services]]
 id = "plan-bot"
 name = "plan-bot"
-description = "Planning assistant bot"
-health_url = "http://127.0.0.1:8083/health"
-
-[[services]]
-id = "pgqueue"
-name = "pgqueue demo"
-description = "PostgreSQL job queue demo"
-health_url = "http://127.0.0.1:8084/health"
+description = "Discord timetable bot"
+health_url = "http://127.0.0.1:8083/health"   # no public address: it only talks to Discord

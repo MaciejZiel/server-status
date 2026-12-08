@@ -138,11 +138,34 @@ class AdminAuth:
                 self._sessions.pop(sid, None)
 
 
-def client_key(forwarded: str | None, peer: str) -> str:
-    """Rate-limit key: CF-Connecting-IP when it is a valid address, else the socket peer."""
-    if forwarded:
+def client_key(forwarded: str | None, peer: str, trust_forwarded: bool) -> str:
+    """Rate-limit key: the visitor's address.
+
+    Behind Cloudflare Tunnel every request reaches the app from nginx on loopback, so the socket
+    address is the same for everyone and the visitor is only known from CF-Connecting-IP. That
+    header is taken only when the operator says the app sits behind the tunnel and the request
+    really came from a local proxy; otherwise anybody could send a new address with each attempt.
+    """
+    if trust_forwarded and forwarded and _is_loopback(peer):
         try:
-            return str(ipaddress.ip_address(forwarded.strip()))
+            return _visitor(ipaddress.ip_address(forwarded.strip()))
         except ValueError:
             pass
-    return peer
+    try:
+        return _visitor(ipaddress.ip_address(peer))
+    except ValueError:
+        return peer
+
+
+def _visitor(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
+    """An IPv4 address, or the /64 of an IPv6 one: a single client usually owns the whole block."""
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
+def _is_loopback(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False

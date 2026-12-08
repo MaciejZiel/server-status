@@ -55,6 +55,9 @@ class ServiceConfig:
     description: str = ""
     link: str = ""
     timeout: float = 5.0
+    # The address visitors use (through the tunnel and nginx). When set, it is checked after the
+    # local health_url, so an outage in front of the service shows up too.
+    public_url: str = ""
     metrics_url: str = ""
     metrics: tuple[MetricField, ...] = ()
 
@@ -71,6 +74,7 @@ class Settings:
     retention_days: int = 8
     storage_path: str = "~"
     title: str = "Home server status"
+    trust_cf_connecting_ip: bool = False
     services: tuple[ServiceConfig, ...] = field(default=(), compare=False)
 
     @classmethod
@@ -102,7 +106,17 @@ class Settings:
             retention_days=retention,
             storage_path=get("STORAGE_PATH", "~"),
             title=get("TITLE", "Home server status"),
+            trust_cf_connecting_ip=_flag(get("TRUST_CF_CONNECTING_IP", ""), "TRUST_CF_CONNECTING_IP"),
         )
+
+
+def _flag(value: str, name: str) -> bool:
+    value = value.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("", "0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{ENV_PREFIX}{name} must be yes or no, got {value!r}")
 
 
 _BASE_PATH = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*")
@@ -175,6 +189,7 @@ def parse_services(data: Mapping[str, object]) -> tuple[ServiceConfig, ...]:
                 description=str(item.get("description", "")),
                 link=_http_url(item.get("link"), f"service {sid!r} link", required=False),
                 timeout=_timeout(item.get("timeout", 5.0), sid),
+                public_url=_http_url(item.get("public_url"), f"service {sid!r} public_url", required=False),
                 metrics_url=metrics_url,
                 metrics=tuple(fields),
             )

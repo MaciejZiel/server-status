@@ -1,4 +1,7 @@
-"""Backfill a demo SQLite database with 7 days of plausible check history.
+"""Backfill a demo SQLite database with 7 days of invented check history.
+
+Every check is made up. The history has the cases the page has to show: a service that is down
+right now, short outages, and four hours with no data at all (the status server itself was off).
 
 usage: python tools/seed_demo.py data/demo.sqlite
 """
@@ -6,6 +9,7 @@ usage: python tools/seed_demo.py data/demo.sqlite
 from __future__ import annotations
 
 import random
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -14,20 +18,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from server_status.store import Store
 
-SERVICES = {"reroute": 0.999, "live-flights": 0.995, "plan-bot": 0.985, "pgqueue": 0.93}
+HOUR = 3600
+INTERVAL = 45  # the default check interval, so the gaps below are the only gaps
+# service id -> typical latency in ms
+LATENCY = {"portfolio": 80, "reroute": 25, "plan-bot": 20, "contrail": 14, "undercut": 70}
+# (service, hours ago it started, minutes it lasted, recorded reason)
+OUTAGES = [
+    ("plan-bot", 30, 2, "connection refused"),
+    ("contrail", 74, 20, "timeout"),
+    ("reroute", 120, 6, "HTTP 503"),
+    ("undercut", 3, 3 * 60, "public URL: HTTP 502"),  # still down
+]
+SERVER_OFF = (54, 4)  # hours ago, hours long: nothing is recorded for any service
 
 
 def main(path: str) -> None:
     rng = random.Random(7)
-    store = Store(path)
+    Store(path).close()  # creates the schema
     now = time.time()
+    off_start = now - SERVER_OFF[0] * HOUR
+    off_end = off_start + SERVER_OFF[1] * HOUR
+    rows = []
     t = now - 7 * 86400
     while t < now - 60:
-        for sid, reliability in SERVICES.items():
-            ok = rng.random() < reliability
-            store.record(sid, t, ok, rng.uniform(18, 60) if ok else None, "" if ok else "timeout")
-        t += 300  # one check every 5 minutes keeps the demo database small
-    store.close()
+        if not off_start <= t < off_end:
+            for sid, base in LATENCY.items():
+                error = next(
+                    (
+                        reason
+                        for svc, ago, minutes, reason in OUTAGES
+                        if svc == sid and now - ago * HOUR <= t < now - ago * HOUR + minutes * 60
+                    ),
+                    "",
+                )
+                latency = None if error else base * rng.uniform(0.8, 1.4)
+                rows.append((sid, t, int(not error), latency, error))
+        t += INTERVAL
+    with sqlite3.connect(path) as db:
+        db.executemany("INSERT INTO checks(service, ts, ok, latency_ms, error) VALUES (?,?,?,?,?)", rows)
 
 
 if __name__ == "__main__":

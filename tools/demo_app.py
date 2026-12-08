@@ -8,8 +8,10 @@ usage: PYTHONPATH=src python tools/demo_app.py <port> <db> <services.toml>
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
+from server_status.__main__ import periodic
 from server_status.admin import AdminAuth
 from server_status.checker import Checker
 from server_status.config import load_services
@@ -40,7 +42,9 @@ def main(port: int, db: str, services_file: str) -> None:
     builder = StatusBuilder("Home server status", sampler, checker, store, 45.0)
     for _ in range(3):
         sampler.sample()
-    checker.run_once()
+    # Checks right away, then every 45 s; otherwise every service would read "No recent data"
+    # two minutes after start.
+    periodic(threading.Event(), 45.0, checker.run_once, "checker")
     server = make_server(
         "127.0.0.1",
         port,

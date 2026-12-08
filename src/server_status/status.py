@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .checker import Checker
+from .checker import PUBLIC_PREFIX, Checker
 from .host import HostSampler
 from .store import DAY, Store
 
@@ -24,9 +24,33 @@ _HTTP_ERROR = re.compile(r"HTTP [1-5]\d\d")
 
 
 def public_error(error: str) -> str:
+    if error.startswith(PUBLIC_PREFIX):
+        return PUBLIC_PREFIX + public_error(error.removeprefix(PUBLIC_PREFIX))
     if error in KNOWN_ERRORS or _HTTP_ERROR.fullmatch(error):
         return error
     return GENERIC_ERROR
+
+
+def coverage(begin: float, size: float, gaps: list[tuple[float, float]]) -> float:
+    """The share of [begin, begin + size) not covered by any of the gaps."""
+    end = begin + size
+    missing = sum(max(0.0, min(end, g_end) - max(begin, g_begin)) for g_begin, g_end in gaps)
+    return round(max(0.0, 1 - missing / size), 2)
+
+
+def bar(bucket: tuple[int, int] | None, observed: float) -> dict[str, Any] | None:
+    """One segment of an uptime bar.
+
+    level: "up" with no failed check, "down" when at least half failed, else "partial". Failed checks
+    are already confirmed by a retry, so a single one is a real (short) outage.
+    coverage: the share of the bucket that checks observed. A server that was off for part of it
+    recorded nothing, and the page draws that part as a gap instead of as uptime.
+    """
+    if bucket is None:
+        return None
+    checks, failed = bucket
+    level = "up" if not failed else "down" if 2 * failed >= checks else "partial"
+    return {"checks": checks, "failed": failed, "level": level, "coverage": observed}
 
 
 def _round_to(value: object, step: int) -> int | None:
@@ -41,22 +65,11 @@ def _percent(used: object, total: object) -> int | None:
     return _round_to(100 * used / total, 5)
 
 
-# Shown blurred on the public page so the layout matches the administrator view. Fixed made-up
-# numbers: nothing here is derived from the host, so removing the blur reveals nothing.
-PLACEHOLDER_CARDS: tuple[dict[str, Any], ...] = (
-    {"label": "Power", "value": "76", "unit": "%", "sub": "details hidden", "pct": 76, "low": True},
-    {"label": "Temperature", "value": "31.0", "unit": "\u00b0C", "sub": "details hidden"},
-    {"label": "Load", "value": "0.42", "unit": "", "sub": "details hidden"},
-    {"label": "Network", "value": "1.2 MB/s", "unit": "down", "sub": "details hidden"},
-)
-
-
 def public_host(snapshot: dict[str, Any]) -> dict[str, Any]:
     """The part of the host snapshot that is served: coarse figures only.
 
     Uptime is floored to the hour, load and usage are rounded to 5 %. Everything else the sampler
-    collects (exact bytes, cores, load, network, power, temperature) is never published; the extra
-    cards are fixed placeholders.
+    collects (exact bytes, cores, load, network, power, temperature) is never published.
     """
     uptime = snapshot.get("uptime_s")
     cpu = snapshot.get("cpu") or {}
@@ -67,7 +80,6 @@ def public_host(snapshot: dict[str, Any]) -> dict[str, Any]:
         "cpu_percent": _round_to(cpu.get("percent"), 5),
         "memory_percent": _percent(mem.get("used"), mem.get("total")),
         "storage_percent": _percent(disk.get("used"), disk.get("total")),
-        "extra": [{**card, "placeholder": True} for card in PLACEHOLDER_CARDS],
     }
 
 
@@ -187,6 +199,12 @@ class StatusBuilder:
         self._store = store
         self._interval = check_interval
         self._clock = clock
+        # Checks closer together than this are continuous coverage; a longer silence means the status
+        # server itself was not running, and a result that old is not shown as current. The next run
+        # starts an interval after the last one ends, so slow services stretch the normal spacing.
+        # A service checked at the start of one slow run and at the end of the next is two run times
+        # plus the interval apart.
+        self._max_gap = max(3 * check_interval, 120, check_interval + 2 * checker.worst_case_run())
 
     def build(self) -> dict[str, Any]:
         """The public document."""
@@ -216,25 +234,48 @@ class StatusBuilder:
             "services": services,
         }
 
+    def _bars(
+        self, service: str, now: float, window: float, count: int, gaps: list[tuple[float, float]]
+    ) -> list[dict[str, Any] | None]:
+        size = window / count
+        start = now - window
+        return [
+            bar(b, coverage(start + i * size, size, gaps))
+            for i, b in enumerate(self._store.buckets(service, now, window, count))
+        ]
+
     def _service(self, svc: Any, now: float, admin: bool = False) -> dict[str, Any]:
         last = self._store.latest(svc.id)
-        if last is None or now - last.ts > max(3 * self._interval, 120):
+        max_gap = self._max_gap
+        if last is None or now - last.ts > max_gap:
             state = "unknown"
+        elif last.ok:
+            state = "up"
         else:
-            state = "up" if last.ok else "down"
+            state = "down"
+        failing = self._store.failing_since(svc.id) if state == "down" else None
+        gaps_7d = self._store.gaps(svc.id, now, 7 * DAY, max_gap)
+        gaps_24h = [(max(begin, now - DAY), end) for begin, end in gaps_7d if end > now - DAY]
         return {
             "id": svc.id,
             "name": svc.name,
             "description": svc.description,
             "link": svc.link,
             "state": state,
-            "latency_ms": round(last.latency_ms, 1) if last and last.latency_ms is not None else None,
+            # A 502 from nginx can come back in 10 ms; that number says nothing about the service.
+            "latency_ms": round(last.latency_ms, 1)
+            if last and last.ok and last.latency_ms is not None
+            else None,
             "error": (last.error if admin else public_error(last.error)) if last and not last.ok else "",
+            "down_since": failing[0] if failing else None,
+            "down_since_before": failing[1] if failing else False,
             "checked_at": last.ts if last else None,
             "avg_latency_ms_24h": self._store.avg_latency(svc.id, now, DAY),
             "uptime_24h": self._store.uptime_pct(svc.id, now, DAY),
             "uptime_7d": self._store.uptime_pct(svc.id, now, 7 * DAY),
-            "bars_24h": self._store.buckets(svc.id, now, DAY, HOURLY_BUCKETS),
-            "bars_7d": self._store.buckets(svc.id, now, 7 * DAY, WEEK_BUCKETS),
+            "no_data_s_24h": sum(end - begin for begin, end in gaps_24h),
+            "no_data_s_7d": sum(end - begin for begin, end in gaps_7d),
+            "bars_24h": self._bars(svc.id, now, DAY, HOURLY_BUCKETS, gaps_24h),
+            "bars_7d": self._bars(svc.id, now, 7 * DAY, WEEK_BUCKETS, gaps_7d),
             "metrics": self._checker.metric_values(svc.id),
         }

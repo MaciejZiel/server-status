@@ -2,17 +2,28 @@
 
 ## Unreleased
 
+### Changed
+- A failed check is retried once after 3 s; only the second result is stored.
+- Bar segments in the JSON are objects (`checks`, `failed`, `level`, `coverage`) instead of a pass ratio. The level
+  comes from failure counts; `coverage` is the share of the segment that checks observed.
+- A down service has `down_since` and no `latency_ms`.
+- The page lists services first (failing ones on top), shows the host in one line, draws unobserved time as a hatched
+  gap with a time axis under the bars, and uses a new palette in both themes.
+- `CF-Connecting-IP` is used for the login limit only with `SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes` and only from
+  loopback peers. Behind Cloudflare Tunnel, set it, or every visitor shares one limit.
+
+### Removed
+- The blurred placeholder host cards on the public page and the `extra` list in the public JSON.
+
 ### Fixed
-- The page, login and administrator pages now load `app.js` and `app.css` with a content hash in the URL, so a browser or CDN
+- The page, login and administrator pages load `app.js` and `app.css` with a content hash in the URL, so a browser or CDN
   that cached an older copy picks up a new deploy immediately.
 
 ### Added
 - Administrator view (`/admin`, `/api/admin/status`) with every collected host figure (power, temperature, exact bytes, cores, load, network)
   and the full text of failed checks, behind a login with `SERVER_STATUS_ADMIN_TOKEN`. Disabled (404) when the token is unset.
   Sessions in memory (12 h, HttpOnly/Secure/SameSite=Strict cookie), login limited to 5 attempts per 5 minutes per visitor.
-- Public page shows the same host layout with fixed placeholder values, blurred, and a note that details are visible to the administrator.
 - nginx snippets for the administrator paths (no cache, login rate limit) and a generated-on-the-server token recipe.
 - `tools/demo_app.py`: demo with an invented host, so screenshots never show real figures.
-
-### Changed
-- The public JSON host object gains an `extra` list of placeholder cards. Real values are still never in it.
+- Optional `public_url` per service, checked after `health_url`; a failure there reads `public URL: HTTP 502`.
+- `no_data_s_24h` / `no_data_s_7d`: time without any check (the status server was not running).

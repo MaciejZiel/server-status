@@ -56,6 +56,7 @@ def main() -> int:
         settings.title,
         admin=admin,
         build_admin=builder.build_admin,
+        trust_cf_connecting_ip=settings.trust_cf_connecting_ip,
     )
 
     stop = threading.Event()
@@ -69,6 +70,11 @@ def main() -> int:
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
     log.info("administrator view %s", "enabled" if admin else "disabled")
+    if admin and not settings.trust_cf_connecting_ip:
+        log.info(
+            "login limit keyed on the socket address; behind Cloudflare Tunnel set "
+            "SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes so visitors do not share one limit"
+        )
     log.info(
         "serving on http://%s:%s%s with %d service(s)",
         settings.host,

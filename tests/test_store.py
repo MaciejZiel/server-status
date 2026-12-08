@@ -18,7 +18,7 @@ def test_latest_and_uptime() -> None:
     assert last is not None
     assert last.ok
     assert last.latency_ms == 30.0
-    assert s.uptime_pct("a", NOW, DAY) == 66.67
+    assert s.uptime_pct("a", NOW, DAY) == 66.6
     assert s.avg_latency("a", NOW, DAY) == 20.0
     assert s.uptime_pct("other", NOW, DAY) is None
 
@@ -30,8 +30,8 @@ def test_buckets_place_checks_in_time_order() -> None:
     s.record("a", NOW - 20, True, 1.0)  # last bucket
     bars = s.buckets("a", NOW, DAY, 24)
     assert len(bars) == 24
-    assert bars[0] == 1.0
-    assert bars[-1] == 0.5
+    assert bars[0] == (1, 0)  # (checks, failed)
+    assert bars[-1] == (2, 1)
     assert bars[10] is None
 
 
@@ -68,7 +68,104 @@ def test_bucket_boundaries() -> None:
     s.record("a", NOW, True, 1.0)  # "now" -> clamped into the last bucket
     s.record("a", NOW + 1, False, None)  # future row (clock jump) -> ignored
     bars = s.buckets("a", NOW, DAY, 24)
-    assert bars[0] == 1.0
-    assert bars[-1] == 0.5
+    assert bars[0] == (1, 0)
+    assert bars[-1] == (2, 1)
     assert sum(b is not None for b in bars) == 2
-    assert s.uptime_pct("a", NOW, DAY) == 66.67
+    assert s.uptime_pct("a", NOW, DAY) == 66.6
+
+
+def _every(s: Store, start: float, end: float, step: float = 45.0, ok: bool = True) -> None:
+    t = start
+    while t <= end:
+        s.record("a", t, ok, 5.0 if ok else None, "" if ok else "timeout")
+        t += step
+
+
+def test_no_data_time_counts_gaps_longer_than_the_allowed_spacing() -> None:
+    s = Store(":memory:")
+    # checks all day except for a 5 h hole, the way it looks after the server was switched off
+    _every(s, NOW - DAY, NOW - 10 * 3600)
+    _every(s, NOW - 5 * 3600, NOW)
+    gap = s.no_data_seconds("a", NOW, DAY, max_gap=135)
+    assert 5 * 3600 - 60 <= gap <= 5 * 3600 + 60
+
+
+def test_no_data_time_includes_the_silence_up_to_now() -> None:
+    s = Store(":memory:")
+    _every(s, NOW - DAY - 1800, NOW - 1800)  # stopped 30 min ago
+    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == 1800
+
+
+def test_time_before_a_service_was_first_checked_is_not_a_gap() -> None:
+    s = Store(":memory:")
+    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == 0  # never checked: nothing to report
+    _every(s, NOW - 3600, NOW)  # added to the config an hour ago
+    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == 0
+
+
+def test_a_gap_that_started_before_the_window_is_clipped_to_it() -> None:
+    s = Store(":memory:")
+    s.record("a", NOW - DAY - 3600, True, 5.0)  # last check before the server went off
+    _every(s, NOW - DAY + 7200, NOW)  # back two hours into the window
+    assert s.gaps("a", NOW, DAY, max_gap=135) == [(NOW - DAY, NOW - DAY + 7200)]
+
+
+def test_a_slow_check_cycle_is_not_a_gap() -> None:
+    s = Store(":memory:")
+    _every(s, NOW - DAY, NOW, step=58.0)  # retries and slow public URLs stretch the cycle
+    assert s.gaps("a", NOW, DAY, max_gap=135) == []
+
+
+def test_regular_checks_leave_no_gap() -> None:
+    s = Store(":memory:")
+    _every(s, NOW - DAY, NOW)
+    assert s.no_data_seconds("a", NOW, DAY, max_gap=135) == 0
+
+
+def test_failing_since_is_the_first_failure_of_the_current_streak() -> None:
+    s = Store(":memory:")
+    assert s.failing_since("a") is None
+    s.record("a", NOW - 300, False, None, "timeout")  # an earlier, closed outage
+    s.record("a", NOW - 200, True, 5.0)
+    assert s.failing_since("a") is None
+    s.record("a", NOW - 100, False, None, "HTTP 502")
+    s.record("a", NOW - 50, False, None, "HTTP 502")
+    assert s.failing_since("a") == (NOW - 100, False)
+
+
+def test_uptime_is_never_rounded_up_to_100() -> None:
+    s = Store(":memory:")
+    for i in range(5000):
+        s.record("a", NOW - 1 - i, i != 0, 5.0)  # one failed check in 5000: 99.98 %
+    assert s.uptime_pct("a", NOW, DAY) == 99.9
+
+
+def test_failing_since_says_when_the_streak_reaches_back_past_the_history() -> None:
+    s = Store(":memory:")
+    s.record("a", NOW - 100, False, None, "timeout")
+    s.record("a", NOW - 50, False, None, "timeout")
+    # no passing check on record at all: the outage may have begun before the oldest kept row
+    assert s.failing_since("a") == (NOW - 100, True)
+    s.record("a", NOW - 40, True, 5.0)
+    s.record("a", NOW - 30, False, None, "timeout")
+    assert s.failing_since("a") == (NOW - 30, False)
+
+
+def test_an_existing_database_gets_the_new_indexes(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.sqlite"
+    with sqlite3.connect(path) as db:  # the schema as released before the covering indexes
+        db.execute(
+            "CREATE TABLE checks (service TEXT NOT NULL, ts REAL NOT NULL, ok INTEGER NOT NULL, "
+            "latency_ms REAL, error TEXT NOT NULL DEFAULT '')"
+        )
+        db.execute("CREATE INDEX checks_service_ts ON checks(service, ts)")
+        db.execute("INSERT INTO checks VALUES ('a', 1.0, 1, 5.0, '')")
+    Store(path).close()
+    with sqlite3.connect(path) as db:
+        names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert names == {"checks_service_ts_ok", "checks_service_ok"}
+    latest = Store(path).latest("a")
+    assert latest is not None
+    assert latest.ok

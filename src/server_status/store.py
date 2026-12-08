@@ -32,7 +32,11 @@ class Store:
                 "service TEXT NOT NULL, ts REAL NOT NULL, ok INTEGER NOT NULL, "
                 "latency_ms REAL, error TEXT NOT NULL DEFAULT '')"
             )
-            self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ts ON checks(service, ts)")
+            # (service, ts, ok) answers the window queries from the index alone; (service, ok) finds the
+            # latest row and the last passing one without a scan. They replace the older (service, ts).
+            self._db.execute("DROP INDEX IF EXISTS checks_service_ts")
+            self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ts_ok ON checks(service, ts, ok)")
+            self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ok ON checks(service, ok)")
             self._db.commit()
 
     def close(self) -> None:
@@ -58,13 +62,16 @@ class Store:
             row = self._db.execute(
                 # Insertion order, not ts: a wall clock that jumped forward and back must not
                 # leave a stale "future" row as the latest result.
-                "SELECT ts, ok, latency_ms, error FROM checks WHERE service=? ORDER BY rowid DESC LIMIT 1",
+                # The highest rowid of either result, each found through the (service, ok) index.
+                "SELECT ts, ok, latency_ms, error FROM checks WHERE rowid = (SELECT MAX(m) FROM ("
+                "SELECT MAX(rowid) AS m FROM checks WHERE service=?1 AND ok=0 UNION ALL "
+                "SELECT MAX(rowid) FROM checks WHERE service=?1 AND ok=1))",
                 (service,),
             ).fetchone()
         return CheckRow(row[0], bool(row[1]), row[2], row[3]) if row else None
 
-    def buckets(self, service: str, now: float, window: float, count: int) -> list[float | None]:
-        """Share of successful checks per equal time bucket (None = no data)."""
+    def buckets(self, service: str, now: float, window: float, count: int) -> list[tuple[int, int] | None]:
+        """(checks, failed checks) per equal time bucket, None where nothing was recorded."""
         start = now - window
         size = window / count
         with self._lock:
@@ -75,10 +82,53 @@ class Store:
                 "FROM checks WHERE service=? AND ts >= ? AND ts <= ? GROUP BY b",
                 (start, size, count - 1, service, start, now),
             ).fetchall()
-        result: list[float | None] = [None] * count
+        result: list[tuple[int, int] | None] = [None] * count
         for b, total, ok in rows:
-            result[int(b)] = ok / total
+            result[int(b)] = (total, total - ok)
         return result
+
+    def gaps(self, service: str, now: float, window: float, max_gap: float) -> list[tuple[float, float]]:
+        """Stretches of the window without checks: every silence longer than `max_gap`, clipped to the window.
+
+        This is how a switched-off server shows up. It records nothing while it is down, so the share of
+        passed checks alone would hide the outage. Time before a service was first checked is not a gap.
+        """
+        start = now - window
+        with self._lock:
+            rows = self._db.execute(
+                # The last check before the window is included, so a silence that began before the
+                # window still counts from the window's start.
+                "SELECT prev, ts FROM ("
+                "SELECT LAG(ts) OVER (ORDER BY ts) AS prev, ts FROM checks WHERE service=? AND ts <= ? "
+                "AND ts >= COALESCE((SELECT MAX(ts) FROM checks WHERE service=? AND ts < ?), ?)"
+                ") WHERE ts - prev > ?",
+                (service, now, service, start, start, max_gap),
+            ).fetchall()
+            (last,) = self._db.execute(
+                "SELECT MAX(ts) FROM checks WHERE service=? AND ts <= ?", (service, now)
+            ).fetchone()
+        out = [(max(prev, start), ts) for prev, ts in rows if ts > start]
+        if last is not None and now - last > max_gap:
+            out.append((max(last, start), now))
+        return out
+
+    def no_data_seconds(self, service: str, now: float, window: float, max_gap: float) -> float:
+        return float(sum(end - begin for begin, end in self.gaps(service, now, window, max_gap)))
+
+    def failing_since(self, service: str) -> tuple[float, bool] | None:
+        """When the current run of failed checks began, or None if the latest check passed.
+
+        The flag is True when no passing check is on record at all: the run may have begun before the
+        oldest row that retention kept.
+        """
+        with self._lock:
+            (last_ok,) = self._db.execute(
+                "SELECT MAX(rowid) FROM checks WHERE service=? AND ok=1", (service,)
+            ).fetchone()
+            (since,) = self._db.execute(
+                "SELECT MIN(ts) FROM checks WHERE service=? AND rowid > ?", (service, last_ok or 0)
+            ).fetchone()
+        return (since, last_ok is None) if since is not None else None
 
     def uptime_pct(self, service: str, now: float, window: float) -> float | None:
         with self._lock:
@@ -86,7 +136,8 @@ class Store:
                 "SELECT COUNT(*), COALESCE(SUM(ok), 0) FROM checks WHERE service=? AND ts >= ? AND ts <= ?",
                 (service, now - window, now),
             ).fetchone()
-        return round(100 * ok / total, 2) if total else None
+        # Floored to 0.1 %: one failure in 5000 checks is 99.9 %, never a rounded-up 100 %.
+        return (1000 * ok // total) / 10 if total else None
 
     def avg_latency(self, service: str, now: float, window: float) -> float | None:
         with self._lock:

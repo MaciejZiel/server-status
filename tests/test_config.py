@@ -101,8 +101,11 @@ def test_example_file_is_valid() -> None:
     from pathlib import Path
 
     root = Path(__file__).parent.parent
-    assert len(load_services(root / "services.example.toml")) == 4
-    assert len(load_services(root / "tools" / "demo-services.toml")) == 4
+    example = load_services(root / "services.example.toml")
+    assert [s.id for s in example] == ["portfolio", "reroute", "plan-bot"]
+    assert example[0].public_url
+    demo = load_services(root / "tools" / "demo-services.toml")
+    assert [s.id for s in demo] == ["portfolio", "reroute", "plan-bot", "contrail", "undercut"]
 
 
 def test_legacy_env_prefix_still_read_with_warning(caplog):
@@ -118,3 +121,29 @@ def test_new_env_prefix_wins_over_legacy(caplog):
         s = Settings.from_env({"SERVER_STATUS_PORT": "9200", "PHONE_STATUS_PORT": "9100"})
     assert s.port == 9200
     assert "deprecated" not in caplog.text
+
+
+def test_public_url_is_optional_and_validated() -> None:
+    (plain, public) = parse_services(
+        {
+            "services": [
+                {"name": "A", "health_url": "http://127.0.0.1:1/h"},
+                {"name": "B", "health_url": "http://127.0.0.1:2/h", "public_url": "https://b.example.com/"},
+            ]
+        }
+    )
+    assert plain.public_url == ""
+    assert public.public_url == "https://b.example.com/"
+    with pytest.raises(ConfigError, match="public_url"):
+        parse_services(
+            {"services": [{"name": "C", "health_url": "http://x/h", "public_url": "b.example.com"}]}
+        )
+
+
+def test_cf_connecting_ip_is_ignored_unless_switched_on() -> None:
+    assert Settings.from_env({}).trust_cf_connecting_ip is False
+    on = Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "yes"})
+    assert on.trust_cf_connecting_ip is True
+    assert Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "0"}).trust_cf_connecting_ip is False
+    with pytest.raises(ConfigError, match="TRUST_CF_CONNECTING_IP"):
+        Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "maybe"})

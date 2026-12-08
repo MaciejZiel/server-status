@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from server_status.checker import (
     Checker,
+    CheckResult,
     check_health,
     describe_failure,
     extract,
@@ -63,7 +64,7 @@ def test_checker_run_once_records_and_keeps_last_metrics(fake_upstream: str) -> 
         metrics=(MetricField("a.b", "B"),),
     )
     down = ServiceConfig("b", "B", f"{fake_upstream}/boom")
-    checker = Checker((svc, down), store, 8)
+    checker = Checker((svc, down), store, 8, retry_delay=0)
     checker.run_once()
     latest_a, latest_b = store.latest("a"), store.latest("b")
     assert latest_a is not None
@@ -126,3 +127,87 @@ def test_describe_failure_classifies_without_leaking() -> None:
         describe_failure(urllib.error.URLError(ssl.SSLError("bad cert for http://10.0.0.5/x"))) == "tls error"
     )
     assert describe_failure(OSError("cannot open /var/run/x.sock")) == "unreachable"
+
+
+class _Script:
+    """A health function that answers from a list, one result per call, and remembers the URLs."""
+
+    def __init__(self, *results: CheckResult) -> None:
+        self._results = list(results)
+        self.urls: list[str] = []
+
+    def __call__(self, url: str, timeout: float) -> CheckResult:
+        self.urls.append(url)
+        return self._results.pop(0)
+
+
+def test_a_single_failed_check_is_retried_before_it_counts() -> None:
+    store = Store(":memory:")
+    health = _Script(CheckResult(False, None, "timeout"), CheckResult(True, 20.0))
+    slept: list[float] = []
+    svc = ServiceConfig("a", "A", "http://a/health")
+    Checker((svc,), store, 8, health=health, retry_delay=2.0, sleep=slept.append).run_once()
+    latest = store.latest("a")
+    assert latest is not None
+    assert latest.ok
+    assert slept == [2.0]
+    assert len(health.urls) == 2
+
+
+def test_two_failures_in_a_row_record_the_service_as_down() -> None:
+    store = Store(":memory:")
+    health = _Script(CheckResult(False, None, "timeout"), CheckResult(False, None, "HTTP 502"))
+    svc = ServiceConfig("a", "A", "http://a/health")
+    Checker((svc,), store, 8, health=health, retry_delay=2.0, sleep=lambda _s: None).run_once()
+    latest = store.latest("a")
+    assert latest is not None
+    assert (latest.ok, latest.error) == (False, "HTTP 502")
+
+
+def test_a_passing_check_is_not_retried() -> None:
+    health = _Script(CheckResult(True, 5.0))
+    slept: list[float] = []
+    svc = ServiceConfig("a", "A", "http://a/health")
+    Checker((svc,), Store(":memory:"), 8, health=health, sleep=slept.append).run_once()
+    assert slept == []
+    assert len(health.urls) == 1
+
+
+def test_public_url_failure_marks_the_service_down_and_says_which_leg_failed() -> None:
+    store = Store(":memory:")
+    # local health is fine both times, the public address (tunnel, nginx) answers 502 both times
+    health = _Script(
+        CheckResult(True, 3.0),
+        CheckResult(False, 40.0, "HTTP 502"),
+        CheckResult(True, 3.0),
+        CheckResult(False, 41.0, "HTTP 502"),
+    )
+    svc = ServiceConfig("a", "A", "http://127.0.0.1:1/health", public_url="https://a.example.com/")
+    Checker((svc,), store, 8, health=health, sleep=lambda _s: None).run_once()
+    assert health.urls == ["http://127.0.0.1:1/health", "https://a.example.com/"] * 2
+    latest = store.latest("a")
+    assert latest is not None
+    assert (latest.ok, latest.error) == (False, "public URL: HTTP 502")
+
+
+def test_public_url_latency_is_the_one_recorded() -> None:
+    store = Store(":memory:")
+    health = _Script(CheckResult(True, 3.0), CheckResult(True, 85.0))
+    svc = ServiceConfig("a", "A", "http://127.0.0.1:1/health", public_url="https://a.example.com/")
+    Checker((svc,), store, 8, health=health, sleep=lambda _s: None).run_once()
+    latest = store.latest("a")
+    assert latest is not None
+    assert (latest.ok, latest.latency_ms) == (True, 85.0)
+
+
+def test_public_url_is_skipped_when_the_local_check_fails() -> None:
+    health = _Script(
+        CheckResult(False, None, "connection refused"), CheckResult(False, None, "connection refused")
+    )
+    svc = ServiceConfig("a", "A", "http://127.0.0.1:1/health", public_url="https://a.example.com/")
+    store = Store(":memory:")
+    Checker((svc,), store, 8, health=health, sleep=lambda _s: None).run_once()
+    assert "https://a.example.com/" not in health.urls
+    latest = store.latest("a")
+    assert latest is not None
+    assert latest.error == "connection refused"

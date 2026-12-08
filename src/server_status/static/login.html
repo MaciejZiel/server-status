@@ -11,15 +11,20 @@
 <link rel="stylesheet" href="static/app.css">
 </head>
 <body>
-<header class="top"><div><h1>{{title}}</h1><p class="admin-tag">Administrator view</p></div></header>
+<div class="page">
+<header class="top">
+  <img class="mark" src="static/favicon.svg" width="28" height="28" alt="">
+  <div class="top-text"><h1>{{title}} <span class="admin-tag">Administrator view</span></h1></div>
+</header>
 <main>
-  <form class="card login" method="post" action="admin/login" autocomplete="off">
-    <label class="label" for="token">Access token</label>
+  <form class="login" method="post" action="admin/login" autocomplete="off">
+    <label for="token">Access token</label>
     <input id="token" name="token" type="password" required maxlength="256" autocomplete="current-password" autofocus>
     <p class="login-msg" role="alert">{{message}}</p>
     <button class="text-btn primary" type="submit">Log in</button>
   </form>
-  <p class="note"><a href="./">Back to the public page</a></p>
+  <p class="foot"><a href="./">Back to the public page</a></p>
 </main>
+</div>
 </body>
 </html>

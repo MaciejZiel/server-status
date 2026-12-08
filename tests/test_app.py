@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from http.client import HTTPConnection
+from typing import Any
 
 import pytest
 
@@ -18,7 +19,7 @@ from server_status.config import ServiceConfig
 from server_status.host import Battery, HostReaders, HostSampler
 from server_status.server import make_server
 from server_status.status import StatusBuilder, public_host
-from server_status.store import Store
+from server_status.store import DAY, Store
 
 NOW = 5_000_000.0
 
@@ -36,7 +37,7 @@ def builder() -> StatusBuilder:
         ServiceConfig("good", "Good", "http://good/h", link="https://example.com"),
         ServiceConfig("bad", "Bad", "http://bad/h"),
     )
-    checker = Checker(services, store, 8, health=_fake_health, clock=lambda: NOW)
+    checker = Checker(services, store, 8, health=_fake_health, clock=lambda: NOW, retry_delay=0)
     checker.run_once()
     readers = HostReaders(battery=lambda: Battery(50.0, "discharging", 31.0))
     sampler = HostSampler(readers)
@@ -87,10 +88,8 @@ def test_status_document(addr: tuple[str, int]) -> None:
     assert len(good["bars_7d"]) == 28
     assert bad["state"] == "down"
     assert bad["error"] == "timeout"
-    # coarse figures plus fixed placeholder cards; nothing else about the host
-    assert set(doc["host"]) == {"uptime_s", "cpu_percent", "memory_percent", "storage_percent", "extra"}
-    assert doc["host"]["extra"]
-    assert all(card["placeholder"] for card in doc["host"]["extra"])
+    # coarse figures only; nothing else about the host, not even placeholders
+    assert set(doc["host"]) == {"uptime_s", "cpu_percent", "memory_percent", "storage_percent"}
 
 
 def test_no_secrets_in_document(addr: tuple[str, int]) -> None:
@@ -111,19 +110,13 @@ def test_public_host_rounds_and_drops() -> None:
         "network": {"rx_bps": 1234.0, "tx_bps": 5.0},
     }
     host = public_host(snap)
-    extra = host.pop("extra")
     assert host == {
         "uptime_s": 187_200,  # 52 h
         "cpu_percent": 35,
         "memory_percent": 65,
         "storage_percent": 100,
     }
-    # placeholders are constants: they do not change with the sampled values
-    assert extra == public_host({})["extra"]
-    assert "80.0" not in str(extra)
-    empty = public_host({})
-    empty.pop("extra")
-    assert empty == {
+    assert public_host({}) == {
         "uptime_s": None,
         "cpu_percent": None,
         "memory_percent": None,
@@ -141,7 +134,7 @@ def test_down_service_error_is_generic_even_for_old_rows() -> None:
 
     store = Store(":memory:")
     services = (ServiceConfig("old", "Old", "http://old/h"), ServiceConfig("new", "New", "http://new/h"))
-    checker = Checker(services, store, 8, health=health, clock=lambda: NOW)
+    checker = Checker(services, store, 8, health=health, clock=lambda: NOW, retry_delay=0)
     checker.run_once()
     doc = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW + 1).build()
     errors = {s["id"]: s["error"] for s in doc["services"]}
@@ -290,3 +283,131 @@ def test_asset_urls_carry_a_content_version(addr: tuple[str, int]) -> None:
     status, _, asset = _get(addr, f"/static/app.js?v={match.group(1)}")
     assert status == 200
     assert asset
+
+
+def test_public_error_keeps_the_public_url_prefix_but_nothing_after_it() -> None:
+    from server_status.status import public_error
+
+    assert public_error("public URL: HTTP 530") == "public URL: HTTP 530"
+    assert public_error("public URL: timeout") == "public URL: timeout"
+    assert public_error("public URL: http://10.0.0.5/x") == "public URL: unreachable"
+
+
+def _segment(bucket: tuple[int, int], coverage: float = 1.0) -> dict[str, object]:
+    from server_status.status import bar
+
+    segment = bar(bucket, coverage)
+    assert segment is not None
+    return segment
+
+
+def test_bar_level_comes_from_failure_counts() -> None:
+    from server_status.status import bar
+
+    assert bar(None, 0.0) is None
+    assert _segment((80, 0)) == {"checks": 80, "failed": 0, "level": "up", "coverage": 1.0}
+    # one confirmed failure in an hour is a short outage, not a bad hour
+    assert _segment((80, 1))["level"] == "partial"
+    assert _segment((80, 39))["level"] == "partial"
+    # down for at least half of the bucket
+    assert _segment((80, 40))["level"] == "down"
+    assert _segment((1, 1))["level"] == "down"
+
+
+def test_bar_coverage_comes_from_the_gaps_in_each_bucket() -> None:
+    from server_status.status import coverage
+
+    six_hours = 6 * 3600.0
+    # the server was off for four of the six hours
+    assert coverage(0.0, six_hours, [(3600.0, 3600.0 + 4 * 3600)]) == 0.33
+    assert coverage(0.0, six_hours, []) == 1.0
+    assert coverage(0.0, six_hours, [(-100.0, 7 * 3600.0)]) == 0.0  # a gap wider than the bucket
+
+
+def _doc_for(results: list[tuple[float, bool, float | None, str]]) -> dict[str, Any]:
+    store = Store(":memory:")
+    for ts, ok, latency, error in results:
+        store.record("a", ts, ok, latency, error)
+    checker = Checker((ServiceConfig("a", "A", "http://a/h"),), store, 8, retry_delay=0)
+    builder = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW)
+    (svc,) = builder.build()["services"]
+    return svc
+
+
+def test_a_down_service_reports_why_and_since_when_not_a_latency() -> None:
+    svc = _doc_for(
+        [
+            (NOW - 200, True, 30.0, ""),
+            (NOW - 100, False, 12.0, "HTTP 502"),  # nginx answered quickly, with an error
+            (NOW - 50, False, 11.0, "HTTP 502"),
+        ]
+    )
+    assert svc["state"] == "down"
+    assert svc["error"] == "HTTP 502"
+    assert svc["latency_ms"] is None
+    assert svc["down_since"] == NOW - 100
+
+
+def test_an_up_service_has_a_latency_and_no_down_since() -> None:
+    svc = _doc_for([(NOW - 50, True, 30.0, "")])
+    assert svc["latency_ms"] == 30.0
+    assert svc["down_since"] is None
+
+
+def test_time_without_data_is_reported_next_to_uptime() -> None:
+    # checks a day ago, then nothing until the last hour: the hole is a gap, not uptime
+    rows: list[tuple[float, bool, float | None, str]] = [
+        (NOW - DAY - 3600 + 45 * i, True, 5.0, "") for i in range(80)
+    ]
+    rows += [(NOW - 3600 + 45 * i, True, 5.0, "") for i in range(81)]
+    svc = _doc_for(rows)
+    assert svc["uptime_24h"] == 100.0
+    assert 23 * 3600 - 60 <= svc["no_data_s_24h"] <= 23 * 3600 + 60
+    hatched = [b for b in svc["bars_24h"] if b is None or b["coverage"] < 1]
+    assert len(hatched) == 23
+
+
+def test_slow_services_do_not_turn_a_running_server_into_gaps() -> None:
+    # 30 s timeouts on both legs plus a retry: one run can take about two minutes
+    store = Store(":memory:")
+    svc = ServiceConfig("a", "A", "http://a/h", timeout=30.0, public_url="https://a.example.com/")
+    for i in range(30):
+        store.record("a", NOW - 160 * (29 - i), True, 5.0)
+    checker = Checker((svc,), store, 8, retry_delay=0)
+    builder = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW + 150)
+    (doc,) = builder.build()["services"]
+    assert doc["state"] == "up"
+    assert doc["no_data_s_24h"] == 0
+
+
+def test_worst_case_run_counts_both_legs_the_retry_and_the_pool() -> None:
+    from server_status.checker import RETRY_DELAY
+
+    slow = ServiceConfig("a", "A", "http://a/h", timeout=30.0, public_url="https://a.example.com/")
+    fast = ServiceConfig("b", "B", "http://b/h", timeout=5.0)
+    assert Checker((slow, fast), Store(":memory:"), 8).worst_case_run() == 2 * 60.0 + RETRY_DELAY
+    # five services on four workers: the fifth waits for one of the first four
+    many = tuple(ServiceConfig(f"s{i}", f"S{i}", "http://x/h", timeout=5.0) for i in range(5))
+    assert Checker(many, Store(":memory:"), 8).worst_case_run() == 2 * (2 * 5.0 + RETRY_DELAY)
+
+
+def test_a_service_checked_at_the_start_of_one_slow_run_and_the_end_of_the_next_is_not_stale() -> None:
+    # 15 s timeouts on both legs: a run can take 2 * 30 + 3 = 63 s. Checked first in one run and last
+    # in the next, the same service is 63 + 45 + 63 = 171 s apart.
+    store = Store(":memory:")
+    svc = ServiceConfig("a", "A", "http://a/h", timeout=15.0, public_url="https://a.example.com/")
+    store.record("a", NOW - 171, False, None, "timeout")
+    store.record("a", NOW, False, None, "timeout")
+    checker = Checker((svc,), store, 8)
+    builder = StatusBuilder("t", HostSampler(HostReaders()), checker, store, 45.0, clock=lambda: NOW + 170)
+    (doc,) = builder.build()["services"]
+    assert doc["state"] == "down"
+    assert doc["no_data_s_24h"] == 0
+
+
+def test_down_since_is_marked_when_it_reaches_back_past_the_history() -> None:
+    svc = _doc_for([(NOW - 100, False, None, "timeout"), (NOW - 50, False, None, "timeout")])
+    assert svc["down_since"] == NOW - 100
+    assert svc["down_since_before"] is True
+    svc = _doc_for([(NOW - 200, True, 5.0, ""), (NOW - 50, False, None, "timeout")])
+    assert svc["down_since_before"] is False

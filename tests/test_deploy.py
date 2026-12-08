@@ -64,3 +64,10 @@ def test_env_example_never_contains_a_token() -> None:
     text = (DEPLOY / "env.example").read_text()
     assert re.search(r"^# SERVER_STATUS_ADMIN_TOKEN=\"\$\(cat ", text, re.MULTILINE)
     assert not re.search(r"^SERVER_STATUS_ADMIN_TOKEN=", text, re.MULTILINE)
+
+
+def test_env_example_trusts_the_tunnel_header() -> None:
+    # the documented deployment is behind Cloudflare Tunnel; without this every visitor shares
+    # one login limit and five bad tokens lock the owner out
+    text = (DEPLOY / "env.example").read_text()
+    assert re.search(r"^SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes$", text, re.MULTILINE)

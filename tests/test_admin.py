@@ -31,7 +31,7 @@ def _health(url: str, timeout: float) -> CheckResult:
 def _builder() -> StatusBuilder:
     store = Store(":memory:")
     services = (ServiceConfig("good", "Good", "http://good/h"), ServiceConfig("bad", "Bad", "http://bad/h"))
-    checker = Checker(services, store, 8, health=_health, clock=lambda: NOW)
+    checker = Checker(services, store, 8, health=_health, clock=lambda: NOW, retry_delay=0)
     checker.run_once()
     readers = HostReaders(
         battery=lambda: Battery(87.0, "charging", 43.5),
@@ -48,10 +48,17 @@ def _builder() -> StatusBuilder:
     return StatusBuilder("Test page", sampler, checker, store, 45.0, clock=lambda: NOW + 1)
 
 
-def _start(admin: AdminAuth | None, base: str = "") -> Iterator[tuple[str, int]]:
+def _start(admin: AdminAuth | None, base: str = "", trust_cf: bool = True) -> Iterator[tuple[str, int]]:
     builder = _builder()
     server = make_server(
-        "127.0.0.1", 0, base, builder.build, "Test", admin=admin, build_admin=builder.build_admin
+        "127.0.0.1",
+        0,
+        base,
+        builder.build,
+        "Test",
+        admin=admin,
+        build_admin=builder.build_admin,
+        trust_cf_connecting_ip=trust_cf,
     )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield "127.0.0.1", server.server_address[1]
@@ -62,6 +69,11 @@ def _start(admin: AdminAuth | None, base: str = "") -> Iterator[tuple[str, int]]
 @pytest.fixture
 def addr() -> Iterator[tuple[str, int]]:
     yield from _start(AdminAuth(TOKEN))
+
+
+@pytest.fixture
+def addr_untrusted() -> Iterator[tuple[str, int]]:
+    yield from _start(AdminAuth(TOKEN), trust_cf=False)
 
 
 @pytest.fixture
@@ -120,14 +132,10 @@ def test_public_json_and_pages_never_contain_real_values(addr: tuple[str, int]) 
         assert LEAKY.lower() not in text
 
 
-def test_public_json_has_placeholder_cards_only(addr: tuple[str, int]) -> None:
+def test_public_json_has_no_admin_only_cards(addr: tuple[str, int]) -> None:
     doc = json.loads(_req(addr, "/api/status")[2])
-    labels = [c["label"] for c in doc["host"]["extra"]]
-    assert labels == ["Power", "Temperature", "Load", "Network"]
-    assert all(c["placeholder"] for c in doc["host"]["extra"])
+    assert "extra" not in doc["host"]
     assert doc["services"][1]["error"] == "unreachable"
-    assert b"administrator" in _req(addr, "/")[2]  # the note on the public page
-    assert b"blurred" in _req(addr, "/static/app.css")[2]
 
 
 def test_public_response_sets_no_cookie(addr: tuple[str, int]) -> None:
@@ -300,9 +308,26 @@ def test_rate_limiter_window_and_bounded_table() -> None:
 
 
 def test_client_key_ignores_garbage_headers() -> None:
-    assert client_key("203.0.113.9", "127.0.0.1") == "203.0.113.9"
-    assert client_key("not an ip" * 50, "127.0.0.1") == "127.0.0.1"
-    assert client_key(None, "127.0.0.1") == "127.0.0.1"
+    assert client_key("203.0.113.9", "127.0.0.1", trust_forwarded=True) == "203.0.113.9"
+    assert client_key("not an ip" * 50, "127.0.0.1", trust_forwarded=True) == "127.0.0.1"
+    assert client_key(None, "127.0.0.1", trust_forwarded=True) == "127.0.0.1"
+
+
+def test_client_key_ignores_the_header_unless_trusted() -> None:
+    assert client_key("203.0.113.9", "127.0.0.1", trust_forwarded=False) == "127.0.0.1"
+
+
+def test_client_key_trusts_the_header_only_from_a_local_proxy() -> None:
+    # nginx and cloudflared run on the same machine; anybody else could have written the header
+    assert client_key("203.0.113.9", "::1", trust_forwarded=True) == "203.0.113.9"
+    assert client_key("203.0.113.9", "192.0.2.50", trust_forwarded=True) == "192.0.2.50"
+
+
+def test_untrusted_header_cannot_dodge_the_login_limit(addr_untrusted: tuple[str, int]) -> None:
+    for i in range(5):
+        assert _login(addr_untrusted, "bad-" + "z" * 40, f"198.51.100.{i}")[0] == 401
+    # a fresh made-up address does not buy another attempt
+    assert _login(addr_untrusted, "bad-" + "z" * 40, "198.51.100.99")[0] == 429
 
 
 # ---- sessions ------------------------------------------------------------------------------
@@ -340,3 +365,23 @@ def test_token_never_appears_in_logs_or_responses(
     assert TOKEN not in caplog.text
     assert wrong not in caplog.text
     assert "login failed" in caplog.text  # failures are logged, without the secret
+
+
+def test_ipv6_visitors_are_limited_per_64_block() -> None:
+    # one IPv6 client owns a whole /64 and could take a fresh address for every attempt
+    a = client_key("2001:db8:1:2::10", "127.0.0.1", trust_forwarded=True)
+    b = client_key("2001:db8:1:2:ffff::99", "127.0.0.1", trust_forwarded=True)
+    other = client_key("2001:db8:1:3::10", "127.0.0.1", trust_forwarded=True)
+    assert a == b == "2001:db8:1:2::/64"
+    assert other != a
+    assert client_key(None, "2001:db8::5", trust_forwarded=False) == "2001:db8::/64"
+
+
+def test_untrusted_tunnel_header_is_logged_once(
+    addr_untrusted: tuple[str, int], caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="server_status.server"):
+        _login(addr_untrusted, "bad-" + "z" * 40, "198.51.100.1")
+        _login(addr_untrusted, "bad-" + "z" * 40, "198.51.100.2")
+    warnings = [r for r in caplog.records if "SERVER_STATUS_TRUST_CF_CONNECTING_IP" in r.getMessage()]
+    assert len(warnings) == 1

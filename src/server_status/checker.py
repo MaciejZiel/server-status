@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import socket
 import ssl
 import threading
@@ -21,6 +22,11 @@ from .store import Store
 log = logging.getLogger(__name__)
 MAX_BODY = 256 * 1024
 PRUNE_EVERY = 3600.0
+# A failed check is tried once more after this many seconds before it is recorded. One dropped
+# request (a busy phone, a reconnecting Wi-Fi) is not an outage; two in a row a few seconds apart is.
+RETRY_DELAY = 3.0
+PUBLIC_PREFIX = "public URL: "
+WORKERS = 4
 USER_AGENT = f"server-status/{__version__} (+https://github.com/MaciejZiel/server-status)"
 
 
@@ -111,6 +117,8 @@ class Checker:
         health: Callable[[str, float], CheckResult] = check_health,
         metrics: Callable[[ServiceConfig], list[dict[str, object]] | None] = fetch_metrics,
         clock: Callable[[], float] = time.time,
+        retry_delay: float = RETRY_DELAY,
+        sleep: Callable[[float], object] = time.sleep,
     ) -> None:
         self.services = services
         self._store = store
@@ -118,12 +126,27 @@ class Checker:
         self._health = health
         self._metrics = metrics
         self._clock = clock
+        self._retry_delay = retry_delay
+        self._sleep = sleep
         self._lock = threading.Lock()
         self._metric_values: dict[str, list[dict[str, object]]] = {}
         self._next_prune = 0.0
 
-    def _check_one(self, svc: ServiceConfig) -> None:
+    def _probe(self, svc: ServiceConfig) -> CheckResult:
+        """The local health check, then the public address if one is configured."""
         result = self._health(svc.health_url, svc.timeout)
+        if not result.ok or not svc.public_url:
+            return result
+        public = self._health(svc.public_url, svc.timeout)
+        if public.ok:
+            return public  # the latency a visitor sees
+        return CheckResult(False, public.latency_ms, PUBLIC_PREFIX + public.error)
+
+    def _check_one(self, svc: ServiceConfig) -> None:
+        result = self._probe(svc)
+        if not result.ok:
+            self._sleep(self._retry_delay)
+            result = self._probe(svc)
         self._store.record(svc.id, self._clock(), result.ok, result.latency_ms, result.error)
         if svc.metrics_url and svc.metrics:
             values = self._metrics(svc)
@@ -133,12 +156,25 @@ class Checker:
 
     def run_once(self) -> None:
         if self.services:
-            with ThreadPoolExecutor(max_workers=min(4, len(self.services))) as pool:
+            with ThreadPoolExecutor(max_workers=min(WORKERS, len(self.services))) as pool:
                 list(pool.map(self._check_one, self.services))
         # Pruning scans the whole table, so once an hour is plenty (monotonic: immune to clock jumps).
         if time.monotonic() >= self._next_prune:
             self._store.prune(self._clock(), self._retention)
             self._next_prune = time.monotonic() + PRUNE_EVERY
+
+    def worst_case_run(self) -> float:
+        """Upper bound for one run_once in seconds: every request times out and is retried."""
+        if not self.services:
+            return 0.0
+
+        def one(svc: ServiceConfig) -> float:
+            probe = svc.timeout * (2 if svc.public_url else 1)
+            metrics = svc.timeout if svc.metrics_url and svc.metrics else 0.0
+            return 2 * probe + self._retry_delay + metrics
+
+        rounds = math.ceil(len(self.services) / WORKERS)
+        return rounds * max(one(svc) for svc in self.services)
 
     def metric_values(self, service_id: str) -> list[dict[str, object]]:
         with self._lock:
