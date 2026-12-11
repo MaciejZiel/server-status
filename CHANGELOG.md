@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- A heart trace beside the banner: steady when all services are up, irregular when some are down, a flatline
+  when all are, slow and dimmed when they are switched off on purpose, dotted without data. Decorative; it follows the
+  banner state only and is drawn once, without motion, under `prefers-reduced-motion`.
 - Planned downtime windows (`[[downtime]]` in `services.toml`): a service failing inside one is `paused`
   ("Switched off on purpose" with the owner's note) instead of down, and does not turn the banner red. New JSON fields
   `uptime_scheduled_*`, `planned_s_*`, `scheduled_pct_*` and `planned_windows`; segments overlapping a window carry
