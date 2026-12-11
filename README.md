@@ -64,7 +64,7 @@ an active window is `paused`, and a service that answers anyway is shown as up. 
 too, but the server remembers when it first saw each window (in the SQLite file), and one declared after it began is
 published with `"marked_afterwards": true` and shown as "marked afterwards", so a window cannot quietly cover an
 outage that was not planned. Narrowing a window (closing an open one, shortening it) keeps its original declaration
-time; widening it counts as a new declaration.
+time; widening it, or taking it out of the file and putting it back, counts as a new declaration.
 
 What the JSON adds per service (nothing existing changes meaning):
 
