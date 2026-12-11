@@ -57,6 +57,7 @@
     down: [["circle", { cx: 8, cy: 8, r: 6.5 }], ["path", { d: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" }]],
     degraded: [["circle", { cx: 8, cy: 8, r: 6.5 }], ["path", { d: "M8 4.8v3.6M8 11h.01" }]],
     unknown: [["circle", { cx: 8, cy: 8, r: 6.5, "stroke-dasharray": "2.2 2.2" }]],
+    paused: [["circle", { cx: 8, cy: 8, r: 6.5 }], ["path", { d: "M6.5 5.5v5M9.5 5.5v5" }]],
   };
   const SVG = "http://www.w3.org/2000/svg";
   function icon(state) {
@@ -121,24 +122,37 @@
   }
 
   // ---- services ---------------------------------------------------------------
-  const STATE_WORD = { up: "Up", down: "Down", unknown: "No recent data" };
-  const ORDER = { down: 0, unknown: 1, up: 2 };
+  const STATE_WORD = { up: "Up", down: "Down", unknown: "No recent data", paused: "Switched off on purpose" };
+  const ORDER = { down: 0, unknown: 1, up: 2, paused: 3 };
+  const OFF = "switched off on purpose";
 
-  function history(span, buckets, pct, noData, generatedAt) {
+  // The planned downtime window a service is in at `ts`, if any.
+  const windowAt = (s, ts) => (s.planned_windows || []).find((w) => w.from <= ts && (w.until == null || ts < w.until));
+
+  function history(span, s, generatedAt) {
+    const buckets = (span === "24h" ? s.bars_24h : s.bars_7d) || [];
+    const pct = span === "24h" ? s.uptime_24h : s.uptime_7d;
+    const noData = (span === "24h" ? s.no_data_s_24h : s.no_data_s_7d) || 0;
+    const planned = (span === "24h" ? s.planned_s_24h : s.planned_s_7d) || 0;
+    const scheduled = span === "24h" ? s.uptime_scheduled_24h : s.uptime_scheduled_7d;
     const hours = span === "24h" ? 24 : 7 * 24;
     const size = (hours * 3600) / buckets.length;
     const start = generatedAt - hours * 3600;
-    const counts = { up: 0, partial: 0, down: 0, none: 0, gaps: 0 };
+    const counts = { up: 0, partial: 0, down: 0, none: 0, gaps: 0, planned: 0 };
     const bar = h("div", "bar");
     buckets.forEach((b, i) => {
       const from = start + i * size;
       const range = `${when(from)}–${when(from + size)}`;
-      const level = b ? b.level : "none";
+      // A segment mostly inside a planned window (or with no check outside it) is drawn as planned;
+      // otherwise its colour comes from the checks outside the window.
+      const off = b && b.planned > 0 && (b.planned >= 0.5 || b.scheduled_level == null);
+      const level = !b ? "none" : off ? "planned" : b.scheduled_level || b.level;
       counts[level] = (counts[level] || 0) + 1;
       let text = !b ? "no data" : b.failed ? `${b.failed} of ${b.checks} checks failed` : `${b.checks} checks, all passed`;
+      if (b && b.planned > 0) text += `; ${OFF} for ${duration(b.planned * size)}`;
       const seg = h("i", `seg-${level}`);
       // The filled height is the part of the bucket that was observed; the rest stays hatched.
-      if (b && b.coverage < 0.95) {
+      if (b && !off && b.coverage < 0.95) {
         counts.gaps += 1;
         seg.style.setProperty("--cov", `${Math.max(8, Math.round(b.coverage * 100))}%`);
         text += `; no data for ${duration((1 - b.coverage) * size)}`;
@@ -151,23 +165,38 @@
       `${counts.up} ${unit} with no failed checks`,
       counts.partial && `${counts.partial} with some failed checks`,
       counts.down && `${counts.down} with at least half of the checks failed`,
+      counts.planned && `${counts.planned} ${OFF}`,
       counts.none && `${counts.none} without data`,
       counts.gaps && `${counts.gaps} only partly observed`,
     ].filter(Boolean).join(", ");
     const label = span === "24h" ? "Last 24 hours" : "Last 7 days";
     bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", `${label}: ${summary}. ${pct != null ? `${nf.format(pct)}% of checks passed.` : ""}`);
+    // With planned downtime the main number is uptime while scheduled; the share of all checks follows.
+    const shown = planned ? scheduled : pct;
+    const passed = pct != null ? `${nf.format(pct)}% of all checks passed.` : "";
+    bar.setAttribute("aria-label", `${label}: ${summary}. ${planned && scheduled != null
+      ? `${nf.format(scheduled)}% of checks passed while scheduled, ${passed}` : passed}`);
 
     const cell = h("div", `hist hist-${span}`);
-    cell.append(h("span", "hist-span", span === "24h" ? "24 h" : "7 d"), bar, h("span", "hist-pct num", pctText(pct)));
+    cell.append(
+      h("span", "hist-span", span === "24h" ? "24 h" : "7 d"),
+      bar,
+      h("span", "hist-pct num", planned && scheduled == null ? "off" : pctText(shown)),
+    );
     const axis = h("div", "axis", null, { "aria-hidden": "true" });
     axis.append(h("span", "", span === "24h" ? "24 h ago" : "7 d ago"), h("span", "", "now"));
     cell.append(axis);
+    if (planned >= 60) {
+      const from = generatedAt - hours * 3600;
+      const late = (s.planned_windows || []).some((w) => w.marked_afterwards && (w.until == null || w.until > from));
+      cell.append(h("span", "gap-note num",
+        `${pctText(pct)} of all checks passed, ${duration(planned)} ${OFF}${late ? " (marked afterwards)" : ""}`));
+    }
     if (noData >= 60) cell.append(h("span", "gap-note", `no data for ${duration(noData)}`));
     return cell;
   }
 
-  function current(s) {
+  function current(s, generatedAt) {
     const p = h("p", "svc-now num");
     if (s.state === "down") {
       p.classList.add("is-down");
@@ -179,6 +208,14 @@
       }
     } else if (s.state === "up" && s.latency_ms != null) {
       p.append(`${Math.round(s.latency_ms)} ms`);
+    } else if (s.state === "paused") {
+      const w = windowAt(s, generatedAt);
+      if (w) {
+        const parts = [w.note, `since ${when(w.from)} (${duration(generatedAt - w.from)})`];
+        if (w.until != null) parts.push(`until ${when(w.until)}`);
+        if (w.marked_afterwards) parts.push("marked afterwards");
+        p.append(parts.filter(Boolean).join(" · "));
+      }
     } else if (s.state === "unknown") {
       p.append(s.checked_at ? `last check ${ago(s.checked_at)}` : "not checked yet");
     }
@@ -212,12 +249,8 @@
       head.append(name, state);
       info.append(head);
       if (s.description) info.append(h("p", "svc-desc", s.description));
-      info.append(current(s));
-      row.append(
-        info,
-        history("24h", s.bars_24h || [], s.uptime_24h, s.no_data_s_24h || 0, generatedAt),
-        history("7d", s.bars_7d || [], s.uptime_7d, s.no_data_s_7d || 0, generatedAt),
-      );
+      info.append(current(s, generatedAt));
+      row.append(info, history("24h", s, generatedAt), history("7d", s, generatedAt));
       return row;
     }));
   }
@@ -225,9 +258,17 @@
   function bannerFor(data) {
     const services = data.services || [];
     const down = services.filter((s) => s.state === "down");
+    const paused = services.filter((s) => s.state === "paused");
     const total = services.length;
     switch (data.summary.state) {
-      case "up": return ["up", total === 1 ? "The service is up" : `All ${total} services are up`];
+      case "up":
+        if (paused.length) {
+          const off = paused.length === 1 ? `${paused[0].name} is` : `${paused.length} are`;
+          return ["up", `${data.summary.up} of ${total} services are up, ${off} ${OFF}`];
+        }
+        return ["up", total === 1 ? "The service is up" : `All ${total} services are up`];
+      case "paused":
+        return ["paused", total === 1 ? `The service is ${OFF}` : `All ${total} services are ${OFF}`];
       case "down": return ["down", total === 1 ? "The service is down" : `All ${total} services are down`];
       case "degraded":
         return ["degraded", down.length === 1 ? `${down[0].name} is down` : `${down.length} of ${total} services are down`];
@@ -235,7 +276,8 @@
         const up = data.summary.up || 0;
         if (!total) return ["unknown", "No services configured"];
         if (!up) return ["unknown", "Waiting for the first checks"];
-        return ["unknown", `${up} of ${total} services up, ${total - up} without recent data`];
+        const stale = services.filter((s) => s.state === "unknown").length;
+        return ["unknown", `${up} of ${total} services up, ${stale} without recent data`];
       }
     }
   }

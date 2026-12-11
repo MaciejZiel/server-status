@@ -60,7 +60,7 @@ h1 { font-size: 1.5rem; line-height: 1.25; font-weight: 650; letter-spacing: -.0
 [data-state="up"] { --state: var(--up); }
 [data-state="degraded"] { --state: var(--partial); }
 [data-state="down"] { --state: var(--down); }
-[data-state="unknown"] { --state: var(--muted); }
+[data-state="unknown"], [data-state="paused"] { --state: var(--muted); }
 .banner .icon { color: var(--state); width: 1.15em; height: 1.15em; margin-top: .17em; }
 .stale .banner .icon { color: var(--muted); }
 .icon-btn, .text-btn {
@@ -119,6 +119,8 @@ h2 { font-size: 1.125rem; font-weight: 650; }
 .bar .seg-partial { --fill: var(--partial-bar); }
 .bar .seg-down { --fill: var(--down-bar); }
 .bar .seg-none { --cov: 0%; box-shadow: inset 0 0 0 1px var(--hatch); }
+/* Switched off on purpose: an empty outlined slot, neither a colour nor the no-data hatch. */
+.bar .seg-planned { background: none; box-shadow: inset 0 0 0 1.5px var(--hatch); }
 .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .875rem; }
 .hist > .axis { grid-column: 2; margin-top: 2px; }
 /* On a narrow screen every row has its own bars; the time axis under the first row is enough. */
