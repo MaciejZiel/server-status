@@ -15,7 +15,7 @@ import pytest
 
 from server_status import server as server_module
 from server_status.checker import Checker
-from server_status.config import ServiceConfig
+from server_status.config import Downtime, ServiceConfig
 from server_status.host import Battery, HostReaders, HostSampler
 from server_status.server import make_server
 from server_status.status import StatusBuilder, public_host
@@ -411,3 +411,144 @@ def test_down_since_is_marked_when_it_reaches_back_past_the_history() -> None:
     assert svc["down_since_before"] is True
     svc = _doc_for([(NOW - 200, True, 5.0, ""), (NOW - 50, False, None, "timeout")])
     assert svc["down_since_before"] is False
+
+
+HOUR = 3600.0
+
+
+def _planned_doc(
+    windows: tuple[Downtime, ...], failing: tuple[float, float] | None, others_up: bool = False
+) -> dict[str, Any]:
+    """A week of checks every 15 minutes for "a" (failing inside `failing`), and the built document."""
+    store = Store(":memory:")
+    ts = NOW - 7 * DAY + 60
+    while ts <= NOW - 30:
+        down = failing is not None and failing[0] <= ts < failing[1]
+        store.record("a", ts, not down, None if down else 5.0, "connection refused" if down else "")
+        if others_up:
+            store.record("b", ts, True, 5.0)
+        ts += 900
+    services = (ServiceConfig("a", "A", "http://a/h"), ServiceConfig("b", "B", "http://b/h"))
+    checker = Checker(services if others_up else services[:1], store, 8, retry_delay=0)
+    # a 900 s interval, so checks 15 minutes apart are not gaps
+    builder = StatusBuilder(
+        "t", HostSampler(HostReaders()), checker, store, 900.0, clock=lambda: NOW, downtime=windows
+    )
+    return builder.build()
+
+
+def test_a_service_switched_off_inside_a_planned_window_is_paused_not_down() -> None:
+    window = Downtime("a", NOW - 3 * DAY, None, "Off for a rework")
+    doc = _planned_doc((window,), failing=(NOW - 3 * DAY, NOW), others_up=True)
+    a, b = doc["services"]
+    assert a["state"] == "paused"
+    assert a["down_since"] is None
+    assert b["state"] == "up"
+    # the banner does not turn red for a service that is off on purpose
+    assert doc["summary"] == {"state": "up", "up": 1, "down": 0, "total": 2}
+
+
+def test_only_paused_services_make_a_paused_summary() -> None:
+    doc = _planned_doc((Downtime("a", NOW - DAY),), failing=(NOW - DAY, NOW))
+    assert doc["summary"]["state"] == "paused"
+
+
+def test_a_service_that_answers_inside_its_window_is_shown_as_up() -> None:
+    (svc,) = _planned_doc((Downtime("a", NOW - DAY),), failing=None)["services"]
+    assert svc["state"] == "up"
+
+
+def test_a_failure_outside_any_window_is_still_down() -> None:
+    window = Downtime("a", NOW - 3 * DAY, NOW - 2 * DAY)
+    (svc,) = _planned_doc((window,), failing=(NOW - 3 * DAY, NOW))["services"]
+    assert svc["state"] == "down"
+    assert svc["uptime_scheduled_7d"] < 100.0
+
+
+def test_uptime_while_scheduled_leaves_out_the_planned_window() -> None:
+    # off on purpose for the 3.5 days before the last 12 hours, failing exactly then
+    window = Downtime("a", NOW - 4 * DAY, NOW - 12 * HOUR)
+    (svc,) = _planned_doc((window,), failing=(NOW - 4 * DAY, NOW - 12 * HOUR))["services"]
+    assert svc["state"] == "up"
+    # the existing number keeps its meaning: the share of all checks that passed
+    assert 48.0 < svc["uptime_7d"] < 52.0
+    assert svc["uptime_scheduled_7d"] == 100.0
+    assert svc["planned_s_7d"] == 3.5 * DAY
+    assert svc["scheduled_pct_7d"] == 50.0
+    assert svc["uptime_scheduled_24h"] == 100.0
+    assert svc["planned_s_24h"] == 12 * HOUR
+    assert svc["scheduled_pct_24h"] == 50.0
+
+
+def test_without_windows_the_scheduled_figures_equal_the_raw_ones() -> None:
+    (svc,) = _planned_doc((), failing=(NOW - DAY, NOW - 23 * HOUR))["services"]
+    assert svc["uptime_scheduled_7d"] == svc["uptime_7d"] < 100.0
+    assert svc["uptime_scheduled_24h"] == svc["uptime_24h"]
+    assert (svc["planned_s_7d"], svc["scheduled_pct_7d"]) == (0, 100.0)
+    assert svc["planned_windows"] == []
+    assert all("planned" not in b for b in svc["bars_7d"] if b)
+
+
+def test_a_window_declared_after_it_began_is_marked_afterwards() -> None:
+    late = Downtime("a", NOW - 3 * DAY, NOW - DAY, "Off for a rework")
+    (svc,) = _planned_doc((late,), failing=(NOW - 3 * DAY, NOW - DAY))["services"]
+    (window,) = svc["planned_windows"]
+    assert window == {
+        "from": NOW - 3 * DAY,
+        "until": NOW - DAY,
+        "note": "Off for a rework",
+        "declared_at": NOW,
+        "marked_afterwards": True,
+    }
+
+
+def test_a_window_declared_in_advance_is_not_marked_afterwards() -> None:
+    store = Store(":memory:")
+    store.sync_downtime([("a", NOW - DAY, None)], NOW - 2 * DAY)  # seen two days before it began
+    checker = Checker((ServiceConfig("a", "A", "http://a/h"),), store, 8, retry_delay=0)
+    builder = StatusBuilder(
+        "t",
+        HostSampler(HostReaders()),
+        checker,
+        store,
+        45.0,
+        clock=lambda: NOW,
+        downtime=(Downtime("a", NOW - DAY),),
+    )
+    (svc,) = builder.build()["services"]
+    (window,) = svc["planned_windows"]
+    assert window["declared_at"] == NOW - 2 * DAY
+    assert window["marked_afterwards"] is False
+    assert window["until"] is None
+
+
+def test_only_windows_overlapping_the_last_week_are_listed() -> None:
+    windows = (
+        Downtime("a", NOW - 10 * DAY, NOW - 8 * DAY),  # too old
+        Downtime("a", NOW - 9 * DAY, NOW - 6 * DAY),  # reaches into the week
+        Downtime("a", NOW + DAY, NOW + 2 * DAY),  # announced, not yet begun
+        Downtime("b", NOW - DAY, NOW),  # another service
+    )
+    (svc,) = _planned_doc(windows, failing=None)["services"]
+    assert [w["from"] for w in svc["planned_windows"]] == [NOW - 9 * DAY]
+    assert svc["planned_s_7d"] == DAY
+
+
+def test_overlapping_windows_are_not_counted_twice() -> None:
+    windows = (Downtime("a", NOW - 3 * DAY, NOW - DAY), Downtime("a", NOW - 2 * DAY, NOW - 12 * HOUR))
+    (svc,) = _planned_doc(windows, failing=None)["services"]
+    assert svc["planned_s_7d"] == 2.5 * DAY
+
+
+def test_bar_segments_inside_a_window_say_how_much_was_planned() -> None:
+    # six-hour blocks end at NOW; the window covers the block before the last one and half of the last
+    window = Downtime("a", NOW - 12 * HOUR, NOW - 3 * HOUR)
+    (svc,) = _planned_doc((window,), failing=(NOW - 12 * HOUR, NOW - 3 * HOUR))["services"]
+    *_, before, last = svc["bars_7d"]
+    assert before["level"] == "down"
+    assert before["planned"] == 1.0
+    assert before["scheduled_level"] is None  # no check outside the window
+    assert last["level"] == "down"  # unchanged: half of all checks failed
+    assert last["planned"] == 0.5
+    assert last["scheduled_level"] == "up"
+    assert "planned" not in svc["bars_7d"][0]

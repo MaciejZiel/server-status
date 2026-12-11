@@ -46,7 +46,9 @@ def main() -> int:
     store = Store(settings.db_path)
     sampler = HostSampler(storage_path=settings.storage_path)
     checker = Checker(settings.services, store, settings.retention_days)
-    builder = StatusBuilder(settings.title, sampler, checker, store, settings.check_interval)
+    builder = StatusBuilder(
+        settings.title, sampler, checker, store, settings.check_interval, downtime=settings.downtime
+    )
     admin = AdminAuth.from_token(os.environ.get("SERVER_STATUS_ADMIN_TOKEN"))
     server = make_server(
         settings.host,
@@ -76,11 +78,12 @@ def main() -> int:
             "SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes so visitors do not share one limit"
         )
     log.info(
-        "serving on http://%s:%s%s with %d service(s)",
+        "serving on http://%s:%s%s with %d service(s), %d planned downtime window(s)",
         settings.host,
         server.server_address[1],
         settings.base_path or "/",
         len(settings.services),
+        len(settings.downtime),
     )
     server.serve_forever()
     server.server_close()

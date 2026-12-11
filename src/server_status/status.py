@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from .checker import PUBLIC_PREFIX, Checker
+from .config import Downtime
 from .host import HostSampler
 from .store import DAY, Store
 
@@ -36,6 +39,35 @@ def coverage(begin: float, size: float, gaps: list[tuple[float, float]]) -> floa
     end = begin + size
     missing = sum(max(0.0, min(end, g_end) - max(begin, g_begin)) for g_begin, g_end in gaps)
     return round(max(0.0, 1 - missing / size), 2)
+
+
+def merge(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Sorted, non-overlapping intervals covering the same time."""
+    out: list[tuple[float, float]] = []
+    for begin, end in sorted(intervals):
+        if out and begin <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((begin, end))
+    return out
+
+
+def overlap(intervals: list[tuple[float, float]], begin: float, end: float) -> float:
+    """Seconds of [begin, end) inside the (merged) intervals."""
+    return sum(max(0.0, min(end, i_end) - max(begin, i_begin)) for i_begin, i_end in intervals)
+
+
+def public_window(w: Downtime) -> dict[str, Any]:
+    """A planned downtime window as published. The note is written by the owner to be public."""
+    declared = w.declared_at if w.declared_at is not None else w.start
+    return {
+        "from": w.start,
+        "until": w.until,
+        "note": w.note,
+        "declared_at": declared,
+        # Declared only after it began: it may cover an outage that was not planned at all.
+        "marked_afterwards": declared > w.start,
+    }
 
 
 def bar(bucket: tuple[int, int] | None, observed: float) -> dict[str, Any] | None:
@@ -192,6 +224,7 @@ class StatusBuilder:
         store: Store,
         check_interval: float,
         clock: Callable[[], float] = time.time,
+        downtime: tuple[Downtime, ...] = (),
     ) -> None:
         self._title = title
         self._sampler = sampler
@@ -205,6 +238,9 @@ class StatusBuilder:
         # A service checked at the start of one slow run and at the end of the next is two run times
         # plus the interval apart.
         self._max_gap = max(3 * check_interval, 120, check_interval + 2 * checker.worst_case_run())
+        # The store remembers when each window was first seen, so one added after the fact says so.
+        declared = store.sync_downtime([(w.service, w.start, w.until) for w in downtime], clock())
+        self._downtime = tuple(replace(w, declared_at=d) for w, d in zip(downtime, declared, strict=True))
 
     def build(self) -> dict[str, Any]:
         """The public document."""
@@ -219,10 +255,15 @@ class StatusBuilder:
         services = [self._service(svc, now, admin) for svc in self._checker.services]
         up = sum(1 for s in services if s["state"] == "up")
         down = sum(1 for s in services if s["state"] == "down")
+        # A service switched off on purpose is neither up nor down, and does not turn the banner red.
+        paused = sum(1 for s in services if s["state"] == "paused")
+        active = len(services) - paused
         if down:
-            state = "down" if down == len(services) else "degraded"
-        elif services and up == len(services):
+            state = "down" if down == active else "degraded"
+        elif active and up == active:
             state = "up"
+        elif services and paused == len(services):
+            state = "paused"
         else:
             state = "unknown"
         return {
@@ -235,14 +276,32 @@ class StatusBuilder:
         }
 
     def _bars(
-        self, service: str, now: float, window: float, count: int, gaps: list[tuple[float, float]]
+        self,
+        service: str,
+        now: float,
+        window: float,
+        count: int,
+        gaps: list[tuple[float, float]],
+        planned: list[tuple[float, float]],
     ) -> list[dict[str, Any] | None]:
         size = window / count
         start = now - window
-        return [
+        bars = [
             bar(b, coverage(start + i * size, size, gaps))
             for i, b in enumerate(self._store.buckets(service, now, window, count))
         ]
+        if not overlap(planned, start, now):
+            return bars
+        # Only segments that overlap a planned window get the two extra keys, so the document does
+        # not grow for services that were never switched off on purpose.
+        scheduled = self._store.buckets(service, now, window, count, exclude=planned)
+        for i, segment in enumerate(bars):
+            share = overlap(planned, start + i * size, start + (i + 1) * size) / size
+            if segment is not None and share > 0:
+                rest = bar(scheduled[i], 1.0)
+                segment["planned"] = round(share, 2)
+                segment["scheduled_level"] = rest["level"] if rest else None
+        return bars
 
     def _service(self, svc: Any, now: float, admin: bool = False) -> dict[str, Any]:
         last = self._store.latest(svc.id)
@@ -253,9 +312,18 @@ class StatusBuilder:
             state = "up"
         else:
             state = "down"
+        windows = [w for w in self._downtime if w.service == svc.id]
+        if state != "up" and any(w.start <= now and (w.until is None or now < w.until) for w in windows):
+            state = "paused"  # switched off on purpose; one that answers anyway is shown as up
         failing = self._store.failing_since(svc.id) if state == "down" else None
         gaps_7d = self._store.gaps(svc.id, now, 7 * DAY, max_gap)
         gaps_24h = [(max(begin, now - DAY), end) for begin, end in gaps_7d if end > now - DAY]
+        # Open-ended windows run to infinity, so a check at exactly `now` is still inside.
+        planned = merge([(w.start, w.until if w.until is not None else math.inf) for w in windows])
+        planned_24h = overlap(planned, now - DAY, now)
+        planned_7d = overlap(planned, now - 7 * DAY, now)
+        uptime_24h = self._store.uptime_pct(svc.id, now, DAY)
+        uptime_7d = self._store.uptime_pct(svc.id, now, 7 * DAY)
         return {
             "id": svc.id,
             "name": svc.name,
@@ -271,11 +339,29 @@ class StatusBuilder:
             "down_since_before": failing[1] if failing else False,
             "checked_at": last.ts if last else None,
             "avg_latency_ms_24h": self._store.avg_latency(svc.id, now, DAY),
-            "uptime_24h": self._store.uptime_pct(svc.id, now, DAY),
-            "uptime_7d": self._store.uptime_pct(svc.id, now, 7 * DAY),
+            # The share of all checks that passed, planned downtime included.
+            "uptime_24h": uptime_24h,
+            "uptime_7d": uptime_7d,
+            # The same with the checks inside planned windows left out.
+            "uptime_scheduled_24h": self._store.uptime_pct(svc.id, now, DAY, planned)
+            if planned_24h
+            else uptime_24h,
+            "uptime_scheduled_7d": self._store.uptime_pct(svc.id, now, 7 * DAY, planned)
+            if planned_7d
+            else uptime_7d,
+            "planned_s_24h": planned_24h,
+            "planned_s_7d": planned_7d,
+            # The share of the period outside planned windows, floored to 0.1 % like uptime.
+            "scheduled_pct_24h": math.floor(1000 * (DAY - planned_24h) / DAY) / 10,
+            "scheduled_pct_7d": math.floor(1000 * (7 * DAY - planned_7d) / (7 * DAY)) / 10,
+            "planned_windows": [
+                public_window(w)
+                for w in sorted(windows, key=lambda w: w.start)
+                if w.start < now and (w.until is None or w.until > now - 7 * DAY)
+            ],
             "no_data_s_24h": sum(end - begin for begin, end in gaps_24h),
             "no_data_s_7d": sum(end - begin for begin, end in gaps_7d),
-            "bars_24h": self._bars(svc.id, now, DAY, HOURLY_BUCKETS, gaps_24h),
-            "bars_7d": self._bars(svc.id, now, 7 * DAY, WEEK_BUCKETS, gaps_7d),
+            "bars_24h": self._bars(svc.id, now, DAY, HOURLY_BUCKETS, gaps_24h, planned),
+            "bars_7d": self._bars(svc.id, now, 7 * DAY, WEEK_BUCKETS, gaps_7d, planned),
             "metrics": self._checker.metric_values(svc.id),
         }

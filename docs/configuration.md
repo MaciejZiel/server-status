@@ -19,6 +19,19 @@ label = "Observations today"
 
 Only numbers, booleans and short strings at the configured paths are shown. `timeout` (0.5 to 30 s, default 5) is optional.
 
+## Planned downtime
+
+```toml
+[[downtime]]
+service = "undercut"                       # required: a service id from this file
+from = 2026-12-03T00:00:00+01:00           # required: TOML date-time with a UTC offset (+01:00 or Z)
+until = 2026-12-08T23:59:00+01:00          # optional: leave out while the service is still off
+note = "Switched off while I rework it"    # optional: public, one line, at most 120 characters
+```
+
+The window is `[from, until)`. Windows are read at startup, so restart the status page after editing. See
+[Planned downtime](../README.md#planned-downtime) for how they count and what the JSON adds.
+
 ## Environment
 
 | Variable | Default | Meaning |

@@ -7,6 +7,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -63,6 +64,21 @@ class ServiceConfig:
 
 
 @dataclass(frozen=True)
+class Downtime:
+    """A planned downtime window: the owner switched the service off on purpose.
+
+    start and until are Unix timestamps; until None means the service is still off. declared_at is
+    when this server first saw the window (filled in from the store, see Store.declare_downtime).
+    """
+
+    service: str
+    start: float
+    until: float | None = None
+    note: str = ""
+    declared_at: float | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
     port: int = 8090
@@ -76,6 +92,7 @@ class Settings:
     title: str = "Home server status"
     trust_cf_connecting_ip: bool = False
     services: tuple[ServiceConfig, ...] = field(default=(), compare=False)
+    downtime: tuple[Downtime, ...] = field(default=(), compare=False)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -197,18 +214,74 @@ def parse_services(data: Mapping[str, object]) -> tuple[ServiceConfig, ...]:
     return tuple(result)
 
 
-def load_services(path: Path) -> tuple[ServiceConfig, ...]:
+MAX_NOTE = 120
+DOWNTIME_KEYS = frozenset({"service", "from", "until", "note"})
+
+
+def _timestamp(value: object, what: str) -> float:
+    # TOML date-times arrive as datetime objects; a quoted string would silently be a different thing.
+    if not isinstance(value, datetime):
+        raise ConfigError(f"{what} must be a TOML date-time such as 2026-12-03T09:00:00+01:00")
+    if value.tzinfo is None:
+        raise ConfigError(f"{what} needs a UTC offset (+01:00 or Z), got {value.isoformat()}")
+    return value.timestamp()
+
+
+def parse_downtime(data: Mapping[str, object], services: tuple[ServiceConfig, ...]) -> tuple[Downtime, ...]:
+    raw = data.get("downtime", [])
+    if not isinstance(raw, list):
+        raise ConfigError("'downtime' must be an array of tables")
+    known = {svc.id for svc in services}
+    result: list[Downtime] = []
+    for index, item in enumerate(raw):
+        what = f"downtime[{index}]"
+        if not isinstance(item, dict):
+            raise ConfigError(f"{what} must be a table")
+        # A misspelt key must fail loudly: `to` instead of `until` would leave the window open for good.
+        unknown = sorted(item.keys() - DOWNTIME_KEYS)
+        if unknown:
+            raise ConfigError(f"{what}: unknown key {unknown[0]!r} (allowed: service, from, until, note)")
+        sid = item.get("service")
+        if not isinstance(sid, str) or not sid:
+            raise ConfigError(f"{what}.service is required")
+        if sid not in known:
+            raise ConfigError(f"{what}: unknown service {sid!r}")
+        if "from" not in item:
+            raise ConfigError(f"{what}.from is required")
+        start = _timestamp(item["from"], f"{what}.from")
+        until = _timestamp(item["until"], f"{what}.until") if "until" in item else None
+        if until is not None and until <= start:
+            raise ConfigError(f"{what}.until must be after from")
+        note = item.get("note", "")
+        if not isinstance(note, str):
+            raise ConfigError(f"{what}.note must be a string")
+        note = note.strip()
+        if len(note) > MAX_NOTE:
+            raise ConfigError(f"{what}.note is shown publicly and limited to {MAX_NOTE} characters")
+        if not note.isprintable():
+            raise ConfigError(f"{what}.note must be one line of plain text")
+        result.append(Downtime(sid, start, until, note))
+    return tuple(result)
+
+
+def load_file(path: Path) -> tuple[tuple[ServiceConfig, ...], tuple[Downtime, ...]]:
+    """The services and the planned downtime windows from one TOML file (empty if it does not exist)."""
     try:
         with path.open("rb") as fh:
             data = tomllib.load(fh)
     except FileNotFoundError:
-        return ()
+        return (), ()
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
-    return parse_services(data)
+    services = parse_services(data)
+    return services, parse_downtime(data, services)
+
+
+def load_services(path: Path) -> tuple[ServiceConfig, ...]:
+    return load_file(path)[0]
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
     base = Settings.from_env(env)
-    services = load_services(base.services_file)
-    return replace(base, services=services)
+    services, downtime = load_file(base.services_file)
+    return replace(base, services=services, downtime=downtime)

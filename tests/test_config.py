@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import tomllib
+
 import pytest
 
 from server_status.config import (
     ConfigError,
     Settings,
     load_services,
+    load_settings,
     normalize_base_path,
+    parse_downtime,
     parse_services,
 )
 
@@ -147,3 +151,90 @@ def test_cf_connecting_ip_is_ignored_unless_switched_on() -> None:
     assert Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "0"}).trust_cf_connecting_ip is False
     with pytest.raises(ConfigError, match="TRUST_CF_CONNECTING_IP"):
         Settings.from_env({"SERVER_STATUS_TRUST_CF_CONNECTING_IP": "maybe"})
+
+
+def _services() -> tuple:
+    return parse_services({"services": [{"id": "undercut", "name": "Undercut", "health_url": "http://u/h"}]})
+
+
+def test_downtime_window_with_note() -> None:
+    from datetime import UTC, datetime
+
+    (window,) = parse_downtime(
+        {
+            "downtime": [
+                {
+                    "service": "undercut",
+                    "from": datetime(2026, 12, 3, 9, 0, tzinfo=UTC),
+                    "until": datetime(2026, 12, 8, 18, 0, tzinfo=UTC),
+                    "note": "  Switched off while I rework the data import  ",
+                }
+            ]
+        },
+        _services(),
+    )
+    assert window.service == "undercut"
+    assert window.start == datetime(2026, 12, 3, 9, 0, tzinfo=UTC).timestamp()
+    assert window.until == datetime(2026, 12, 8, 18, 0, tzinfo=UTC).timestamp()
+    assert window.note == "Switched off while I rework the data import"
+
+
+def test_downtime_window_may_be_open_ended() -> None:
+    from datetime import UTC, datetime
+
+    (window,) = parse_downtime(
+        {"downtime": [{"service": "undercut", "from": datetime(2026, 12, 3, tzinfo=UTC)}]}, _services()
+    )
+    assert window.until is None
+    assert window.note == ""
+
+
+@pytest.mark.parametrize(
+    ("item", "message"),
+    [
+        ({"from": "T0"}, "service"),
+        ({"service": "nope", "from": "T0"}, "unknown service"),
+        ({"service": "undercut"}, "from"),
+        ({"service": "undercut", "from": "2026-12-03T00:00:00+00:00"}, "date-time"),
+        ({"service": "undercut", "from": "NAIVE"}, "offset"),
+        ({"service": "undercut", "from": "T0", "until": "T0"}, "after"),
+        ({"service": "undercut", "from": "T0", "note": "x" * 121}, "120"),
+        ({"service": "undercut", "from": "T0", "note": "two\nlines"}, "one line"),
+        ({"service": "undercut", "from": "T0", "note": 5}, "note"),
+        # a misspelt until would otherwise leave the window open for good
+        ({"service": "undercut", "from": "T0", "to": "T0"}, "unknown key 'to'"),
+    ],
+)
+def test_downtime_window_rejects(item: dict[str, object], message: str) -> None:
+    from datetime import UTC, datetime
+
+    values = {"T0": datetime(2026, 12, 3, tzinfo=UTC), "NAIVE": datetime(2026, 12, 3)}
+    item = {k: values.get(v, v) if isinstance(v, str) else v for k, v in item.items()}
+    with pytest.raises(ConfigError, match=message):
+        parse_downtime({"downtime": [item]}, _services())
+
+
+def test_downtime_is_read_from_the_services_file(tmp_path) -> None:
+    path = tmp_path / "services.toml"
+    path.write_text(
+        '[[services]]\nid = "undercut"\nname = "Undercut"\nhealth_url = "http://u/h"\n\n'
+        '[[downtime]]\nservice = "undercut"\nfrom = 2026-12-03T09:00:00+01:00\n'
+        'note = "Off for a rework"\n'
+    )
+    settings = load_settings({"SERVER_STATUS_SERVICES_FILE": str(path)})
+    (window,) = settings.downtime
+    assert window.start == 1_796_284_800.0
+    assert window.note == "Off for a rework"
+    assert load_services(path)[0].id == "undercut"
+
+
+def test_example_file_has_a_valid_commented_downtime_example() -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "services.example.toml").read_text()
+    block = text[text.index("# [[downtime]]") :]
+    uncommented = "\n".join(line.removeprefix("# ") for line in block.splitlines())
+    (window,) = parse_downtime(tomllib.loads(uncommented), parse_services(tomllib.loads(text)))
+    assert window.service == "reroute"
+    assert window.until is not None
+    assert window.note

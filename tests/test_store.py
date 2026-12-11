@@ -169,3 +169,69 @@ def test_an_existing_database_gets_the_new_indexes(tmp_path: Path) -> None:
     latest = Store(path).latest("a")
     assert latest is not None
     assert latest.ok
+
+
+def test_a_window_is_declared_when_first_seen_and_keeps_that_time(tmp_path: Path) -> None:
+    path = tmp_path / "db.sqlite"
+    s = Store(path)
+    assert s.sync_downtime([("a", NOW - 3 * DAY, NOW - DAY)], NOW) == [NOW]
+    s.close()
+    # a restart days later must not move the declaration forward
+    assert Store(path).sync_downtime([("a", NOW - 3 * DAY, NOW - DAY)], NOW + 2 * DAY) == [NOW]
+
+
+def test_narrowing_a_declared_window_keeps_its_declaration_time() -> None:
+    s = Store(":memory:")
+    assert s.sync_downtime([("a", NOW, None)], NOW - 60) == [NOW - 60]  # announced, open-ended
+    # closing it later is inside what was already declared
+    assert s.sync_downtime([("a", NOW, NOW + DAY)], NOW + DAY) == [NOW - 60]
+    # and so is starting it later
+    assert s.sync_downtime([("a", NOW + 3600, NOW + 7200)], NOW + DAY) == [NOW - 60]
+
+
+def test_widening_a_declared_window_is_a_new_declaration() -> None:
+    s = Store(":memory:")
+    assert s.sync_downtime([("a", NOW, NOW + DAY)], NOW - 60) == [NOW - 60]
+    # an earlier start covers time the old declaration did not
+    assert s.sync_downtime([("a", NOW - DAY, NOW + DAY)], NOW + 2 * DAY) == [NOW + 2 * DAY]
+    s = Store(":memory:")
+    s.sync_downtime([("a", NOW, NOW + DAY)], NOW - 60)
+    # so does a later end, or leaving the end open
+    assert s.sync_downtime([("a", NOW, NOW + 2 * DAY)], NOW + 3 * DAY) == [NOW + 3 * DAY]
+    assert s.sync_downtime([("a", NOW, None)], NOW + 4 * DAY) == [NOW + 4 * DAY]
+
+
+def test_another_services_window_never_counts() -> None:
+    s = Store(":memory:")
+    s.sync_downtime([("a", NOW, None)], NOW - 60)
+    assert s.sync_downtime([("a", NOW, None), ("b", NOW, NOW + DAY)], NOW + DAY) == [NOW - 60, NOW + DAY]
+
+
+def test_a_closed_or_removed_window_cannot_vouch_for_a_later_one() -> None:
+    s = Store(":memory:")
+    s.sync_downtime([("a", NOW, None)], NOW - 60)  # open-ended, declared in advance
+    s.sync_downtime([("a", NOW, NOW + DAY)], NOW + DAY)  # closed a day later
+    # weeks later an outage is covered by a new window: it was not declared in advance
+    later = NOW + 20 * DAY
+    assert s.sync_downtime([("a", NOW, NOW + DAY), ("a", later, None)], later + 3600) == [
+        NOW - 60,
+        later + 3600,
+    ]
+    s = Store(":memory:")
+    s.sync_downtime([("a", NOW, None)], NOW - 60)
+    s.sync_downtime([], NOW + DAY)  # taken out of the file
+    assert s.sync_downtime([("a", NOW + 2 * DAY, None)], NOW + 3 * DAY) == [NOW + 3 * DAY]
+
+
+def test_uptime_and_buckets_can_leave_out_planned_windows() -> None:
+    s = Store(":memory:")
+    s.record("a", NOW - 30, True, 10.0)
+    s.record("a", NOW - 20, False, None, "connection refused")  # inside the window
+    s.record("a", NOW - 15, False, None, "connection refused")  # inside the window
+    s.record("a", NOW - 10, True, 10.0)  # the window's end is not part of it
+    planned = [(NOW - 20, NOW - 10)]
+    assert s.uptime_pct("a", NOW, DAY) == 50.0
+    assert s.uptime_pct("a", NOW, DAY, exclude=planned) == 100.0
+    assert s.uptime_pct("a", NOW, DAY, exclude=[(NOW - 40, NOW)]) is None
+    assert s.buckets("a", NOW, DAY, 24)[-1] == (4, 2)
+    assert s.buckets("a", NOW, DAY, 24, exclude=planned)[-1] == (2, 0)

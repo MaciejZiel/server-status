@@ -6,7 +6,7 @@ The page is an Operate surface: a visitor wants one answer ("is it up, has it be
 ## Principles
 
 - Services before the host. Failing services sort to the top.
-- State is a word plus an icon (check, cross, dashed circle). Colour reinforces it, never carries it alone.
+- State is a word plus an icon (check, cross, dashed circle, pause for "Switched off on purpose"). Colour reinforces it, never carries it alone.
 - Draw only what the server knows. No placeholder figures; a stretch without checks is hatched, not green.
 - One HTML file, one stylesheet, one script, no fonts or scripts from elsewhere (strict CSP).
 
@@ -49,6 +49,8 @@ Weights 400 / 550-600 / 650. Every number uses tabular figures. Sentence case ev
 24 hourly or 28 six-hour segments. Colour = what the checks saw (up, partial, down). Filled height =
 the share of the segment that checks observed (`coverage` from the API); the rest shows the hatch.
 Each bar has an `aria-label` summary; each segment a `title` with the time range and counts.
+A segment at least half inside a planned downtime window (or with no check outside it) is an empty outlined slot,
+neither a state colour nor the no-data hatch; a smaller planned part takes its colour from the checks outside it.
 
 ## Motion
 

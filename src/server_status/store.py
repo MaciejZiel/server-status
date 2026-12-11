@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 DAY = 86400
+
+
+def _outside(exclude: Sequence[tuple[float, float]]) -> tuple[str, list[float]]:
+    """A WHERE fragment that leaves out checks inside any of the [begin, end) intervals."""
+    clause = "".join(" AND NOT (ts >= ? AND ts < ?)" for _ in exclude)
+    return clause, [x for interval in exclude for x in interval]
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,11 @@ class Store:
             self._db.execute("DROP INDEX IF EXISTS checks_service_ts")
             self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ts_ok ON checks(service, ts, ok)")
             self._db.execute("CREATE INDEX IF NOT EXISTS checks_service_ok ON checks(service, ok)")
+            # Planned downtime windows as first seen in the configuration (until NULL = open-ended).
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS downtime ("
+                "service TEXT NOT NULL, start REAL NOT NULL, until REAL, declared_at REAL NOT NULL)"
+            )
             self._db.commit()
 
     def close(self) -> None:
@@ -70,17 +82,49 @@ class Store:
             ).fetchone()
         return CheckRow(row[0], bool(row[1]), row[2], row[3]) if row else None
 
-    def buckets(self, service: str, now: float, window: float, count: int) -> list[tuple[int, int] | None]:
-        """(checks, failed checks) per equal time bucket, None where nothing was recorded."""
+    def sync_downtime(self, windows: Sequence[tuple[str, float, float | None]], now: float) -> list[float]:
+        """When each configured (service, start, until) window was declared, and remember exactly these.
+
+        A window counts as declared when this store first saw it, or a window containing it, for the
+        same service. Closing an open-ended window or shortening one stays inside what was declared;
+        moving its start earlier or its end later covers time that was not, so it is declared `now`.
+        The table is then replaced by the current windows: one closed or taken out of the file can no
+        longer vouch for a later window.
+        """
+        with self._lock:
+            declared = []
+            for service, start, until in windows:
+                (since,) = self._db.execute(
+                    "SELECT MIN(declared_at) FROM downtime WHERE service=?1 AND start <= ?2 "
+                    "AND (until IS NULL OR (?3 IS NOT NULL AND until >= ?3))",
+                    (service, start, until),
+                ).fetchone()
+                declared.append(float(since) if since is not None else now)
+            self._db.execute("DELETE FROM downtime")
+            self._db.executemany(
+                "INSERT INTO downtime(service, start, until, declared_at) VALUES (?,?,?,?)",
+                [(*w, d) for w, d in zip(windows, declared, strict=True)],
+            )
+            self._db.commit()
+        return declared
+
+    def buckets(
+        self, service: str, now: float, window: float, count: int, exclude: Sequence[tuple[float, float]] = ()
+    ) -> list[tuple[int, int] | None]:
+        """(checks, failed checks) per equal time bucket, None where nothing was recorded.
+
+        Checks inside the `exclude` intervals (planned downtime) are left out.
+        """
         start = now - window
         size = window / count
+        clause, params = _outside(exclude)
         with self._lock:
             rows = self._db.execute(
                 # A check at exactly `now` falls into the last bucket, so clamp before grouping;
                 # clamping afterwards would let that group overwrite the last bucket.
                 "SELECT MIN(CAST((ts - ?) / ? AS INTEGER), ?) AS b, COUNT(*), SUM(ok) "
-                "FROM checks WHERE service=? AND ts >= ? AND ts <= ? GROUP BY b",
-                (start, size, count - 1, service, start, now),
+                f"FROM checks WHERE service=? AND ts >= ? AND ts <= ?{clause} GROUP BY b",
+                (start, size, count - 1, service, start, now, *params),
             ).fetchall()
         result: list[tuple[int, int] | None] = [None] * count
         for b, total, ok in rows:
@@ -130,11 +174,16 @@ class Store:
             ).fetchone()
         return (since, last_ok is None) if since is not None else None
 
-    def uptime_pct(self, service: str, now: float, window: float) -> float | None:
+    def uptime_pct(
+        self, service: str, now: float, window: float, exclude: Sequence[tuple[float, float]] = ()
+    ) -> float | None:
+        """The share of passed checks in the window, None without checks. `exclude` as in buckets()."""
+        clause, params = _outside(exclude)
         with self._lock:
             total, ok = self._db.execute(
-                "SELECT COUNT(*), COALESCE(SUM(ok), 0) FROM checks WHERE service=? AND ts >= ? AND ts <= ?",
-                (service, now - window, now),
+                "SELECT COUNT(*), COALESCE(SUM(ok), 0) FROM checks "
+                f"WHERE service=? AND ts >= ? AND ts <= ?{clause}",
+                (service, now - window, now, *params),
             ).fetchone()
         # Floored to 0.1 %: one failure in 5000 checks is 99.9 %, never a rounded-up 100 %.
         return (1000 * ok // total) / 10 if total else None
