@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- Planned downtime windows (`[[downtime]]` in `services.toml`): a service failing inside one is `paused`
+  ("Switched off on purpose" with the owner's note) instead of down, and does not turn the banner red. New JSON fields
+  `uptime_scheduled_*`, `planned_s_*`, `scheduled_pct_*` and `planned_windows`; segments overlapping a window carry
+  `planned` and `scheduled_level`. A window declared after it began is marked `marked_afterwards`.
+
 ### Changed
 - A failed check is retried once after 3 s; only the second result is stored.
 - Bar segments in the JSON are objects (`checks`, `failed`, `level`, `coverage`) instead of a pass ratio. The level

@@ -44,6 +44,41 @@ Or the demo with fake services and seeded history: `tools/run_demo.sh` (http://1
 - Most services are checked on loopback, which says nothing about the tunnel or nginx. With `public_url` set, the
   checker also requests the address visitors use.
 - The host is one line: uptime to the hour, and CPU, memory and storage rounded to 5 %.
+- A service I switch off on purpose can be declared as planned downtime (see below). Inside the window it reads
+  "Switched off on purpose" with my note instead of Down, and it does not count against the banner.
+
+## Planned downtime
+
+Add a window to `services.toml`, below the services, and restart the status page:
+
+```toml
+[[downtime]]
+service = "undercut"                     # a service id from this file
+from = 2026-12-03T00:00:00+01:00         # TOML date-time with a UTC offset
+until = 2026-12-08T23:59:00+01:00        # optional; leave it out while the service is still off
+note = "Switched off while I rework it"  # optional, public, one line, at most 120 characters
+```
+
+Checks keep running inside a window and are stored as usual; only how they count changes. A service that fails inside
+an active window is `paused`, and a service that answers anyway is shown as up. Windows can be declared for the past
+too, but the server remembers when it first saw each window (in the SQLite file), and one declared after it began is
+published with `"marked_afterwards": true` and shown as "marked afterwards", so a window cannot quietly cover an
+outage that was not planned. Narrowing a window (closing an open one, shortening it) keeps its original declaration
+time; widening it counts as a new declaration.
+
+What the JSON adds per service (nothing existing changes meaning):
+
+| Field | Meaning |
+| --- | --- |
+| `state` | can also be `paused`: inside a planned window now and not answering. `summary.state` ignores paused services (`paused` when all are) |
+| `uptime_24h` / `uptime_7d` | unchanged: the share of all checks that passed, planned windows included |
+| `uptime_scheduled_24h` / `_7d` | the share of passed checks outside planned windows (`null` if every check was inside one) |
+| `planned_s_24h` / `_7d` | seconds of the period inside planned windows |
+| `scheduled_pct_24h` / `_7d` | the share of the period outside planned windows, in % |
+| `planned_windows` | windows overlapping the last 7 days: `from`, `until` (`null` = open), `note`, `declared_at`, `marked_afterwards` |
+| `bars_*[i].planned`, `.scheduled_level` | only on segments that overlap a window: the share of the segment inside it, and the level of the checks outside it (`null` if none) |
+
+The page shows uptime while scheduled as the main number and the share of all checks under it.
 
 The public JSON contains no checked URLs, hosts, ports or paths, no exact byte counts, and no load, network or battery
 data. The only URL in it is the optional `link` per service. A failed check is reported as one of a fixed set of
@@ -74,6 +109,8 @@ Most of `/proc` is denied to apps on recent Android, so each reader has a fallba
 - The public URL check leaves the phone and comes back through Cloudflare. It catches a dead tunnel or a broken nginx
   location, but it cannot see problems that only visitors elsewhere have.
 - Uptime percentages are the share of passed checks in the observed time. Time without data is shown next to them.
+  With planned downtime, the main number leaves out the checks inside the windows and the raw share is shown under it.
+- Planned downtime is read at startup only, and there is no form for it in the administrator view yet.
 - One process with sessions in memory: a restart logs the administrator out.
 
 ## Administrator view
