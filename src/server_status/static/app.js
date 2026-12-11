@@ -307,7 +307,8 @@
   function createTrace(wrap) {
     const canvas = wrap && wrap.querySelector("canvas");
     const ctx = canvas && canvas.getContext && canvas.getContext("2d");
-    if (!ctx) return { set() {} };
+    // Decoration must never stop the page: without these, there is simply no trace.
+    if (!ctx || !window.Path2D || !window.ResizeObserver || !window.IntersectionObserver) return { set() {} };
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const GAP = 12; // samples blanked ahead of the sweep, like the erase bar on a ward monitor
     let w = 0, ht = 0, n = 0, ys = new Float32Array(0), keys = [];
