@@ -14,7 +14,7 @@ from pathlib import Path
 from server_status.__main__ import periodic
 from server_status.admin import AdminAuth
 from server_status.checker import Checker
-from server_status.config import load_services
+from server_status.config import load_file
 from server_status.host import Battery, HostReaders, HostSampler
 from server_status.server import make_server
 from server_status.status import StatusBuilder
@@ -38,8 +38,9 @@ def main(port: int, db: str, services_file: str) -> None:
     )
     store = Store(db)
     sampler = HostSampler(readers)
-    checker = Checker(load_services(Path(services_file)), store, 8)
-    builder = StatusBuilder("Home server status", sampler, checker, store, 45.0)
+    services, downtime = load_file(Path(services_file))
+    checker = Checker(services, store, 8)
+    builder = StatusBuilder("Home server status", sampler, checker, store, 45.0, downtime=downtime)
     for _ in range(3):
         sampler.sample()
     # Checks right away, then every 45 s; otherwise every service would read "No recent data"

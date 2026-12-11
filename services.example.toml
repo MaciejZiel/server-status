@@ -38,3 +38,13 @@ id = "plan-bot"
 name = "plan-bot"
 description = "Discord timetable bot"
 health_url = "http://127.0.0.1:8083/health"   # no public address: it only talks to Discord
+
+# Planned downtime: a service switched off on purpose. Checks inside the window count as planned,
+# not as down, and the page says "Switched off on purpose" (with the note) instead of Down.
+# from/until are TOML date-times with a UTC offset; leave out until while the service is still off.
+# A window declared after it began is shown as "marked afterwards". Restart the status page to apply.
+# [[downtime]]
+# service = "reroute"
+# from = 2026-12-03T09:00:00+01:00
+# until = 2026-12-08T18:00:00+01:00
+# note = "Switched off while I rework the data import"   # optional, public, one line, max 120 characters

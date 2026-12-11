@@ -169,3 +169,45 @@ def test_an_existing_database_gets_the_new_indexes(tmp_path: Path) -> None:
     latest = Store(path).latest("a")
     assert latest is not None
     assert latest.ok
+
+
+def test_a_window_is_declared_when_first_seen_and_keeps_that_time(tmp_path: Path) -> None:
+    path = tmp_path / "db.sqlite"
+    s = Store(path)
+    assert s.declare_downtime("a", NOW - 3 * DAY, NOW - DAY, NOW) == NOW
+    s.close()
+    # a restart days later must not move the declaration forward
+    assert Store(path).declare_downtime("a", NOW - 3 * DAY, NOW - DAY, NOW + 2 * DAY) == NOW
+
+
+def test_narrowing_a_declared_window_keeps_its_declaration_time() -> None:
+    s = Store(":memory:")
+    assert s.declare_downtime("a", NOW, None, NOW - 60) == NOW - 60  # announced, open-ended
+    # closing it later, or starting it later, is inside what was already declared
+    assert s.declare_downtime("a", NOW, NOW + DAY, NOW + DAY) == NOW - 60
+    assert s.declare_downtime("a", NOW + 3600, NOW + 7200, NOW + DAY) == NOW - 60
+
+
+def test_widening_a_declared_window_is_a_new_declaration() -> None:
+    s = Store(":memory:")
+    assert s.declare_downtime("a", NOW, NOW + DAY, NOW - 60) == NOW - 60
+    # an earlier start or a later end covers time the old declaration did not
+    assert s.declare_downtime("a", NOW - DAY, NOW + DAY, NOW + 2 * DAY) == NOW + 2 * DAY
+    assert s.declare_downtime("a", NOW, NOW + 2 * DAY, NOW + 3 * DAY) == NOW + 3 * DAY
+    assert s.declare_downtime("a", NOW, None, NOW + 4 * DAY) == NOW + 4 * DAY
+    # another service's window never counts
+    assert s.declare_downtime("b", NOW, NOW + DAY, NOW + 5 * DAY) == NOW + 5 * DAY
+
+
+def test_uptime_and_buckets_can_leave_out_planned_windows() -> None:
+    s = Store(":memory:")
+    s.record("a", NOW - 30, True, 10.0)
+    s.record("a", NOW - 20, False, None, "connection refused")  # inside the window
+    s.record("a", NOW - 15, False, None, "connection refused")  # inside the window
+    s.record("a", NOW - 10, True, 10.0)  # the window's end is not part of it
+    planned = [(NOW - 20, NOW - 10)]
+    assert s.uptime_pct("a", NOW, DAY) == 50.0
+    assert s.uptime_pct("a", NOW, DAY, exclude=planned) == 100.0
+    assert s.uptime_pct("a", NOW, DAY, exclude=[(NOW - 40, NOW)]) is None
+    assert s.buckets("a", NOW, DAY, 24)[-1] == (4, 2)
+    assert s.buckets("a", NOW, DAY, 24, exclude=planned)[-1] == (2, 0)
