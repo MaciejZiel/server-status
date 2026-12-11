@@ -32,8 +32,8 @@
   const NA = "n/a";
   const nf = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
   const pctText = (p) => (p == null ? NA : `${nf.format(p)}%`);
-  const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-  const dayClock = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const dayClock = new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
   const when = (ts) => {
     const d = new Date(ts * 1000);
     return (d.toDateString() === new Date().toDateString() ? clock : dayClock).format(d);
