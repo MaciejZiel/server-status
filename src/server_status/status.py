@@ -239,10 +239,8 @@ class StatusBuilder:
         # plus the interval apart.
         self._max_gap = max(3 * check_interval, 120, check_interval + 2 * checker.worst_case_run())
         # The store remembers when each window was first seen, so one added after the fact says so.
-        self._downtime = tuple(
-            replace(w, declared_at=store.declare_downtime(w.service, w.start, w.until, clock()))
-            for w in downtime
-        )
+        declared = store.sync_downtime([(w.service, w.start, w.until) for w in downtime], clock())
+        self._downtime = tuple(replace(w, declared_at=d) for w, d in zip(downtime, declared, strict=True))
 
     def build(self) -> dict[str, Any]:
         """The public document."""

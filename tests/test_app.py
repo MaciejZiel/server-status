@@ -504,7 +504,7 @@ def test_a_window_declared_after_it_began_is_marked_afterwards() -> None:
 
 def test_a_window_declared_in_advance_is_not_marked_afterwards() -> None:
     store = Store(":memory:")
-    store.declare_downtime("a", NOW - DAY, None, NOW - 2 * DAY)  # seen two days before it began
+    store.sync_downtime([("a", NOW - DAY, None)], NOW - 2 * DAY)  # seen two days before it began
     checker = Checker((ServiceConfig("a", "A", "http://a/h"),), store, 8, retry_delay=0)
     builder = StatusBuilder(
         "t",

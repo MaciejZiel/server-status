@@ -201,6 +201,8 @@ def test_downtime_window_may_be_open_ended() -> None:
         ({"service": "undercut", "from": "T0", "note": "x" * 121}, "120"),
         ({"service": "undercut", "from": "T0", "note": "two\nlines"}, "one line"),
         ({"service": "undercut", "from": "T0", "note": 5}, "note"),
+        # a misspelt until would otherwise leave the window open for good
+        ({"service": "undercut", "from": "T0", "to": "T0"}, "unknown key 'to'"),
     ],
 )
 def test_downtime_window_rejects(item: dict[str, object], message: str) -> None:

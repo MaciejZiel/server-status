@@ -260,16 +260,17 @@
     const down = services.filter((s) => s.state === "down");
     const paused = services.filter((s) => s.state === "paused");
     const total = services.length;
+    const off = paused.length === 1 ? `${paused[0].name} is` : `${paused.length} are`;
     switch (data.summary.state) {
       case "up":
-        if (paused.length) {
-          const off = paused.length === 1 ? `${paused[0].name} is` : `${paused.length} are`;
-          return ["up", `${data.summary.up} of ${total} services are up, ${off} ${OFF}`];
-        }
+        if (paused.length) return ["up", `${data.summary.up} of ${total} services are up, ${off} ${OFF}`];
         return ["up", total === 1 ? "The service is up" : `All ${total} services are up`];
       case "paused":
         return ["paused", total === 1 ? `The service is ${OFF}` : `All ${total} services are ${OFF}`];
-      case "down": return ["down", total === 1 ? "The service is down" : `All ${total} services are down`];
+      case "down":
+        // Every service that should be running is down; the ones off on purpose are not among them.
+        if (paused.length) return ["down", `${down.length} of ${total} services are down, ${off} ${OFF}`];
+        return ["down", total === 1 ? "The service is down" : `All ${total} services are down`];
       case "degraded":
         return ["degraded", down.length === 1 ? `${down[0].name} is down` : `${down.length} of ${total} services are down`];
       default: {

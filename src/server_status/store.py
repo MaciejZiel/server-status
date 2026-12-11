@@ -82,27 +82,31 @@ class Store:
             ).fetchone()
         return CheckRow(row[0], bool(row[1]), row[2], row[3]) if row else None
 
-    def declare_downtime(self, service: str, start: float, until: float | None, now: float) -> float:
-        """When a planned downtime window was declared: the first time this store saw it, or a window
-        containing it, for the same service. Otherwise it is recorded as declared `now`.
+    def sync_downtime(self, windows: Sequence[tuple[str, float, float | None]], now: float) -> list[float]:
+        """When each configured (service, start, until) window was declared, and remember exactly these.
 
-        Closing an open-ended window or shortening one stays inside what was declared. Moving its start
-        earlier or its end later covers time that was not, so that counts as a new declaration.
+        A window counts as declared when this store first saw it, or a window containing it, for the
+        same service. Closing an open-ended window or shortening one stays inside what was declared;
+        moving its start earlier or its end later covers time that was not, so it is declared `now`.
+        The table is then replaced by the current windows: one closed or taken out of the file can no
+        longer vouch for a later window.
         """
         with self._lock:
-            (declared,) = self._db.execute(
-                "SELECT MIN(declared_at) FROM downtime WHERE service=?1 AND start <= ?2 "
-                "AND (until IS NULL OR (?3 IS NOT NULL AND until >= ?3))",
-                (service, start, until),
-            ).fetchone()
-            if declared is not None:
-                return float(declared)
-            self._db.execute(
+            declared = []
+            for service, start, until in windows:
+                (since,) = self._db.execute(
+                    "SELECT MIN(declared_at) FROM downtime WHERE service=?1 AND start <= ?2 "
+                    "AND (until IS NULL OR (?3 IS NOT NULL AND until >= ?3))",
+                    (service, start, until),
+                ).fetchone()
+                declared.append(float(since) if since is not None else now)
+            self._db.execute("DELETE FROM downtime")
+            self._db.executemany(
                 "INSERT INTO downtime(service, start, until, declared_at) VALUES (?,?,?,?)",
-                (service, start, until, now),
+                [(*w, d) for w, d in zip(windows, declared, strict=True)],
             )
             self._db.commit()
-        return now
+        return declared
 
     def buckets(
         self, service: str, now: float, window: float, count: int, exclude: Sequence[tuple[float, float]] = ()

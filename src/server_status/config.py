@@ -215,6 +215,7 @@ def parse_services(data: Mapping[str, object]) -> tuple[ServiceConfig, ...]:
 
 
 MAX_NOTE = 120
+DOWNTIME_KEYS = frozenset({"service", "from", "until", "note"})
 
 
 def _timestamp(value: object, what: str) -> float:
@@ -236,6 +237,10 @@ def parse_downtime(data: Mapping[str, object], services: tuple[ServiceConfig, ..
         what = f"downtime[{index}]"
         if not isinstance(item, dict):
             raise ConfigError(f"{what} must be a table")
+        # A misspelt key must fail loudly: `to` instead of `until` would leave the window open for good.
+        unknown = sorted(item.keys() - DOWNTIME_KEYS)
+        if unknown:
+            raise ConfigError(f"{what}: unknown key {unknown[0]!r} (allowed: service, from, until, note)")
         sid = item.get("service")
         if not isinstance(sid, str) or not sid:
             raise ConfigError(f"{what}.service is required")
