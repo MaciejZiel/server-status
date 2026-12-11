@@ -38,7 +38,7 @@ Weights 400 / 550-600 / 650. Every number uses tabular figures. Sentence case ev
 ## Layout
 
 - Max width 72rem, 16 px side padding (safe-area aware).
-- Header: favicon mark, title, banner (role=status), theme toggle.
+- Header: favicon mark, title, banner (role=status) with the heart trace beside it, theme toggle.
 - Host line between hairlines.
 - Services: a list of rows separated by hairlines, no cards or shadows. From 64rem the row is a
   three-column grid (service, 24 h, 7 d) with column labels above and one shared time axis below.
@@ -54,4 +54,24 @@ neither a state colour nor the no-data hatch; a smaller planned part takes its c
 
 ## Motion
 
-Only a 120 ms background-colour change on button hover; removed under `prefers-reduced-motion`.
+A 120 ms background-colour change on button hover, and the heart trace. Both go under `prefers-reduced-motion`.
+
+## Heart trace
+
+A 144 × 28 px canvas beside the banner, drawn like a bedside monitor: the sweep writes the trace left to right at
+50 px/s, the newest beat is strongest and the older ones fade, with a short blank gap just ahead of the sweep.
+It is decorative (`aria-hidden`, outside the live region) and its only input is the banner state, the word the
+page already prints, so it never carries a figure of its own.
+
+| Banner state | Trace | Colour |
+| --- | --- | --- |
+| `up` | steady sinus rhythm, about 63 beats a minute | `--up` |
+| `degraded` | irregular: some beats early (with a pause after), some skipped | `--partial` |
+| `down` | flatline; after one sweep the trace stops and only a slow glow under it remains | `--down` |
+| `paused` | slow rhythm (about 35 a minute), lower and dimmed | `--muted` at 70 % |
+| `unknown` (no data, server unreachable) | dotted baseline, still after one sweep | `--hatch` |
+
+A new state takes over at the next beat (or at once, if the current beat is back on the baseline), so a change on
+refresh rolls in with the sweep rather than cutting. The loop pauses in hidden tabs and when the header is scrolled
+out of view, and stops once a flat state has settled. Under reduced motion the trace is drawn once, evenly, with no
+sweep and no glow.

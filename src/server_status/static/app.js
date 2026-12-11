@@ -283,7 +283,220 @@
     }
   }
 
+  // ---- heart trace ------------------------------------------------------------
+  // A decorative ECG-style trace next to the banner (aria-hidden; the banner text is what assistive tech reads).
+  // It is driven by the banner state alone, the same word the page already prints, so it shows nothing more:
+  // no latency, no counts, no names. The rhythm below is invented; only its character follows the state.
+  const RATE = 100; // samples per second; two samples per CSS pixel, so the sweep moves at 50 px/s
+  const RHYTHM = {
+    up: { color: "--up", alpha: 1, amp: 1, beat: 95, jitter: 2 }, // steady sinus rhythm, about 63 per minute
+    degraded: { color: "--partial", alpha: 1, amp: 1, beat: 80, jitter: 8, irregular: true }, // early and skipped beats
+    paused: { color: "--muted", alpha: 0.7, amp: 0.6, beat: 170, jitter: 0 }, // slow and dimmed
+    down: { color: "--down", alpha: 1, flat: true }, // flatline, then the trace goes still
+    unknown: { color: "--hatch", alpha: 1, flat: true, dotted: true }, // idle dotted baseline
+  };
+  // One beat as [tick, value] corners (a tick is one sample); values between corners are interpolated.
+  const SHAPES = {
+    normal: [[0, 0], [6, 0], [9, 0.1], [13, 0.1], [16, 0], [22, 0], [24, -0.12], [27, 1], [30, -0.3], [32, 0],
+      [42, 0.02], [48, 0.22], [55, 0.26], [62, 0]],
+    pvc: [[0, 0], [3, -0.18], [9, 0.85], [16, -0.5], [22, 0], [30, -0.05], [42, -0.24], [56, 0]],
+    dropped: [[0, 0], [6, 0], [9, 0.1], [13, 0.1], [16, 0]],
+    flat: [[0, 0]],
+  };
+
+  function createTrace(wrap) {
+    const canvas = wrap && wrap.querySelector("canvas");
+    const ctx = canvas && canvas.getContext && canvas.getContext("2d");
+    if (!ctx) return { set() {} };
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const GAP = 12; // samples blanked ahead of the sweep, like the erase bar on a ward monitor
+    let w = 0, ht = 0, n = 0, ys = new Float32Array(0), keys = [];
+    let state = "unknown", head = 0, settle = 1, written = 0, raf = 0, last = 0;
+    let inView = true, colors = {};
+    // The generator: the current beat's shape, its length in ticks and the tick reached within it.
+    let beat = { key: "unknown", shape: SHAPES.flat, len: 50, amp: 0, tick: 0 }, nextKind = null;
+
+    const readColors = () => {
+      const css = getComputedStyle(root);
+      for (const [k, r] of Object.entries(RHYTHM)) colors[k] = css.getPropertyValue(r.color).trim() || "#888";
+    };
+
+    function startBeat(rnd) {
+      const r = RHYTHM[state];
+      if (r.flat) { beat = { key: state, shape: SHAPES.flat, len: 50, amp: 0, tick: 0 }; nextKind = null; return; }
+      let kind = "normal", len = r.beat + Math.round((rnd() * 2 - 1) * r.jitter);
+      if (r.irregular) {
+        if (nextKind) { kind = nextKind; len = 125; nextKind = null; } // compensatory pause after an early beat
+        else {
+          const roll = rnd();
+          if (roll < 0.22) { len = 66; nextKind = "pvc"; } // the next beat comes early, just after this T wave
+          else if (roll < 0.4) kind = "dropped"; // a P wave with no beat after it
+        }
+      } else nextKind = null;
+      beat = { key: state, shape: SHAPES[kind], len, amp: r.amp, tick: 0 };
+    }
+
+    function sample(rnd) {
+      // A new state takes over at the next beat, or as soon as the current one is back on the baseline.
+      const ended = beat.tick > beat.shape[beat.shape.length - 1][0];
+      if (beat.tick >= beat.len || (beat.key !== state && ended)) startBeat(rnd);
+      const t = beat.tick++, pts = beat.shape;
+      let v = 0;
+      for (let i = 1; i < pts.length; i++) {
+        if (t <= pts[i][0]) {
+          const [t0, v0] = pts[i - 1], [t1, v1] = pts[i];
+          v = v0 + (v1 - v0) * ((t - t0) / (t1 - t0 || 1));
+          break;
+        }
+      }
+      return [v * beat.amp, beat.key];
+    }
+
+    function resize() {
+      const cw = Math.round(canvas.clientWidth), ch = Math.round(canvas.clientHeight);
+      if (!cw || !ch || (cw === w && ch === ht)) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      w = cw; ht = ch; n = w * 2;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // A flat baseline in the current state: for a still state that is already the finished picture.
+      ys = new Float32Array(n); keys = new Array(n).fill(state);
+      head = 0; written = n;
+      if (reduced.matches) fillStatic(); else draw();
+    }
+
+    function draw() {
+      if (!n) return;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = 1;
+      ctx.clearRect(0, 0, w, ht);
+      const base = ht * 0.66, scale = ht * 0.55, hi = Math.floor(head) % n;
+      const y = (i) => base - ys[i] * scale;
+      // The whole trace at full strength, one path per state, then the fade applied as one mask.
+      // While the sweep runs, the gap ahead of it is left out here (the mask alone would let the old
+      // trace bleed into the newest pixel); a settling trace draws it and the mask fades it in.
+      const paths = {};
+      let prev = -1; // the last sample added to a path
+      for (let i = 0; i < n; i++) {
+        if (settle === 0 && (hi - i + n) % n > n - GAP) { prev = -1; continue; }
+        const key = keys[i];
+        const p = paths[key] || (paths[key] = new Path2D());
+        if (RHYTHM[key].dotted) { if (i % 8 === 0) p.rect(i / 2 - 0.75, y(i) - 0.75, 1.5, 1.5); }
+        else if (prev === i - 1 && prev >= 0) {
+          if (keys[prev] !== key) p.moveTo(prev / 2, y(prev)); // join the run before it
+          p.lineTo(i / 2, y(i));
+        } else p.moveTo(i / 2, y(i));
+        prev = i;
+      }
+      ctx.lineWidth = 1.6; ctx.lineJoin = "round"; ctx.lineCap = "round";
+      for (const [key, p] of Object.entries(paths)) {
+        ctx.globalAlpha = RHYTHM[key].alpha;
+        ctx.strokeStyle = ctx.fillStyle = colors[key];
+        if (RHYTHM[key].dotted) ctx.fill(p); else ctx.stroke(p);
+      }
+      // Strength by age: 1 at the sweep, fading towards the oldest sample, blank in the gap just ahead.
+      // Settling evens the tail out and closes the gap.
+      const alphaAt = (i) => {
+        const age = (hi - i + n) % n;
+        const fade = 1 - 0.85 * Math.pow(age / n, 1.2);
+        return (fade + (0.9 - fade) * settle) * (age > n - GAP ? settle : 1);
+      };
+      const stops = new Set([hi, (hi + 1) % n, (hi + GAP - 1) % n, (hi + GAP) % n, n - 1]);
+      for (let i = 0; i < n; i += 8) stops.add(i);
+      const mask = ctx.createLinearGradient(0, 0, w, 0);
+      for (const i of [...stops].sort((a, b) => a - b)) mask.addColorStop(i / n, `rgba(0,0,0,${alphaAt(i).toFixed(3)})`);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.fillStyle = mask;
+      ctx.fillRect(0, 0, w, ht);
+      ctx.globalCompositeOperation = "source-over";
+      const dot = 1 - settle; // the bright point at the sweep fades out as the trace settles
+      if (dot > 0.01) {
+        const r = RHYTHM[keys[hi]];
+        ctx.fillStyle = colors[keys[hi]];
+        ctx.globalAlpha = 0.2 * dot * r.alpha;
+        ctx.beginPath(); ctx.arc(hi / 2, y(hi), 4, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = dot * r.alpha;
+        ctx.beginPath(); ctx.arc(hi / 2, y(hi), 1.8, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Reduced motion: the same rhythm drawn once, at an even strength, with no sweep. A fixed sequence
+    // instead of Math.random, so the still picture of an irregular rhythm always shows both oddities.
+    function fillStatic() {
+      const seq = [0.5, 0.3, 0.5, 0.1]; // a skipped beat, then an early one
+      let k = 0;
+      const rnd = () => (k < seq.length ? seq[k++] : 0.5);
+      beat = { key: state, shape: SHAPES.flat, len: 0, amp: 0, tick: 0 };
+      nextKind = null;
+      for (let i = 0; i < n; i++) [ys[i], keys[i]] = sample(rnd);
+      head = n - 1; settle = 1; written = n;
+      wrap.classList.add("is-still");
+      draw();
+    }
+
+    // Still states (flatline, idle) stop the loop once a full sweep has redrawn the trace and it has settled.
+    const still = () => RHYTHM[state].flat;
+    const done = () => still() && written >= n && settle >= 1;
+    const canRun = () => !document.hidden && inView && !reduced.matches && n > 0;
+
+    function frame(now) {
+      raf = 0;
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); // a frame time can precede the last read
+      last = now;
+      const target = still() && written >= n - GAP ? 1 : 0;
+      settle = target ? Math.min(1, settle + dt / 0.6) : Math.max(0, settle - dt / 0.3);
+      if (!(target && written >= n)) {
+        const to = head + dt * RATE;
+        for (let s = Math.floor(head) + 1; s <= Math.floor(to); s++) {
+          const i = s % n;
+          [ys[i], keys[i]] = sample(Math.random);
+          if (keys[i] === state) written++;
+        }
+        head = to % n;
+      }
+      draw();
+      if (done()) { wrap.classList.add("is-still"); return; }
+      schedule();
+    }
+
+    function schedule() {
+      if (raf || !canRun() || done()) return;
+      last = performance.now();
+      raf = requestAnimationFrame(frame);
+    }
+    function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
+
+    readColors();
+    resize();
+    new ResizeObserver(resize).observe(canvas);
+    new IntersectionObserver((entries) => {
+      inView = entries.some((e) => e.isIntersecting);
+      if (inView) schedule(); else stop();
+    }).observe(canvas);
+    document.addEventListener("visibilitychange", () => (document.hidden ? stop() : schedule()));
+    reduced.addEventListener("change", () => { if (reduced.matches) { stop(); fillStatic(); } else schedule(); });
+    const recolor = () => { readColors(); if (!raf) draw(); };
+    new MutationObserver(recolor).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    systemDark.addEventListener("change", recolor);
+
+    return {
+      set(next) {
+        if (!RHYTHM[next]) next = "unknown";
+        if (next === state) return;
+        state = next;
+        wrap.dataset.state = next;
+        written = 0;
+        wrap.classList.remove("is-still");
+        if (reduced.matches) fillStatic(); else schedule();
+      },
+    };
+  }
+  const trace = createTrace($("trace"));
+
   function setBanner(state, text) {
+    trace.set(state);
     const banner = $("banner");
     // A live region: rewrite it only when something changed, or a screen reader repeats it every 15 s.
     if (banner.dataset.state === state && banner.textContent === text) return;

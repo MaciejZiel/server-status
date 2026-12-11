@@ -285,6 +285,37 @@ def test_asset_urls_carry_a_content_version(addr: tuple[str, int]) -> None:
     assert asset
 
 
+def test_heart_trace_is_decorative_and_outside_the_live_region(addr: tuple[str, int]) -> None:
+    _, _, body = _get(addr, "/")
+    admin = (server_module.STATIC_DIR / "admin.html").read_text()
+    for page in (body.decode(), admin):
+        assert re.search(
+            r'<span id="trace" class="trace"[^>]* aria-hidden="true"><canvas></canvas></span>', page
+        )
+        banner = re.search(r'<p id="banner".*?</p>', page, re.S)
+        assert banner
+        assert "trace" not in banner.group(0)
+
+
+def test_heart_trace_has_a_rhythm_for_every_banner_state_and_no_other_input(addr: tuple[str, int]) -> None:
+    _, _, js = _get(addr, "/static/app.js")
+    script = js.decode()
+    table = re.search(r"const RHYTHM = \{(.*?)\n  \};", script, re.S)
+    assert table
+    rhythms = set(re.findall(r"^\s+(\w+): \{", table.group(1), re.M))
+    assert rhythms == {"up", "degraded", "down", "paused", "unknown"}
+    banner_states = set(re.findall(r'return \["(\w+)"', script)) | set(
+        re.findall(r'setBanner\("(\w+)"', script)
+    )
+    assert banner_states <= rhythms, banner_states - rhythms
+    # The trace sees the banner state and nothing else from the status document.
+    assert script.count("trace.set(") == 1
+    assert re.search(r"function setBanner\(state, text\) \{\s+trace\.set\(state\);", script)
+    # It stops for hidden tabs and draws a still picture under reduced motion.
+    assert "prefers-reduced-motion: reduce" in script
+    assert "document.hidden ? stop() : schedule()" in script
+
+
 def test_public_error_keeps_the_public_url_prefix_but_nothing_after_it() -> None:
     from server_status.status import public_error
 

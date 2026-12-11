@@ -23,7 +23,10 @@
   <img class="mark" src="static/favicon.svg" width="28" height="28" alt="">
   <div class="top-text">
     <h1>{{title}} <span class="admin-tag">Administrator view</span></h1>
-    <p id="banner" class="banner" data-state="unknown" role="status" aria-live="polite">Loading&hellip;</p>
+    <div class="status-line">
+      <p id="banner" class="banner" data-state="unknown" role="status" aria-live="polite">Loading&hellip;</p>
+      <span id="trace" class="trace" data-state="unknown" aria-hidden="true"><canvas></canvas></span>
+    </div>
   </div>
   <div class="actions">
     <form method="post" action="admin/logout"><button class="text-btn" type="submit">Log out</button></form>
