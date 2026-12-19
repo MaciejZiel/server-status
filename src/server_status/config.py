@@ -91,6 +91,9 @@ class Settings:
     storage_path: str = "~"
     title: str = "Home server status"
     trust_cf_connecting_ip: bool = False
+    # A JSON list of live services published elsewhere (the portfolio's live.json); empty turns it off.
+    discover_url: str = ""
+    discover_interval: float = 900.0
     services: tuple[ServiceConfig, ...] = field(default=(), compare=False)
     downtime: tuple[Downtime, ...] = field(default=(), compare=False)
 
@@ -103,6 +106,7 @@ class Settings:
             port = int(get("PORT", "8090"))
             check_interval = float(get("CHECK_INTERVAL", "45"))
             host_interval = float(get("HOST_INTERVAL", "15"))
+            discover_interval = float(get("DISCOVER_INTERVAL", "900"))
             retention = int(get("RETENTION_DAYS", "8"))
         except ValueError as exc:
             raise ConfigError(f"invalid numeric setting: {exc}") from exc
@@ -110,6 +114,11 @@ class Settings:
             raise ConfigError("SERVER_STATUS_PORT out of range")
         if check_interval < 5 or host_interval < 2:
             raise ConfigError("intervals too small (check >= 5 s, host >= 2 s)")
+        discover_url = get("DISCOVER_URL", "").strip()
+        if discover_url and not discover_url.startswith("https://"):
+            raise ConfigError("SERVER_STATUS_DISCOVER_URL must be an https:// address")
+        if discover_interval < 60:
+            raise ConfigError("SERVER_STATUS_DISCOVER_INTERVAL must be at least 60 s")
         if retention < 8:
             raise ConfigError("SERVER_STATUS_RETENTION_DAYS must be at least 8 (7 d uptime bars)")
         return cls(
@@ -124,6 +133,8 @@ class Settings:
             storage_path=get("STORAGE_PATH", "~"),
             title=get("TITLE", "Home server status"),
             trust_cf_connecting_ip=_flag(get("TRUST_CF_CONNECTING_IP", ""), "TRUST_CF_CONNECTING_IP"),
+            discover_url=discover_url,
+            discover_interval=discover_interval,
         )
 
 

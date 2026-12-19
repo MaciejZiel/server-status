@@ -155,9 +155,10 @@ class Checker:
                     self._metric_values[svc.id] = values
 
     def run_once(self) -> None:
-        if self.services:
-            with ThreadPoolExecutor(max_workers=min(WORKERS, len(self.services))) as pool:
-                list(pool.map(self._check_one, self.services))
+        services = self.services  # discovery may swap the tuple while a run is going on
+        if services:
+            with ThreadPoolExecutor(max_workers=min(WORKERS, len(services))) as pool:
+                list(pool.map(self._check_one, services))
         # Pruning scans the whole table, so once an hour is plenty (monotonic: immune to clock jumps).
         if time.monotonic() >= self._next_prune:
             self._store.prune(self._clock(), self._retention)
