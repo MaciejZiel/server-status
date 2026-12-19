@@ -11,7 +11,8 @@ from collections.abc import Callable
 
 from .admin import AdminAuth
 from .checker import Checker
-from .config import ConfigError, env_setting, load_settings
+from .config import ConfigError, ServiceConfig, env_setting, load_settings
+from .discover import Discovery
 from .host import HostSampler
 from .server import make_server
 from .status import StatusBuilder
@@ -63,6 +64,17 @@ def main() -> int:
 
     stop = threading.Event()
     periodic(stop, settings.host_interval, sampler.sample, "host-sampler")
+    if settings.discover_url:
+
+        def apply(services: tuple[ServiceConfig, ...]) -> None:
+            checker.services = services  # one atomic swap; a run reads it once
+
+        periodic(
+            stop,
+            settings.discover_interval,
+            Discovery(settings.discover_url, settings.services, apply).run_once,
+            "discover",
+        )
     periodic(stop, settings.check_interval, checker.run_once, "checker")
 
     def shutdown(*_: object) -> None:

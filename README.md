@@ -31,6 +31,16 @@ PYTHONPATH=src python3 -m server_status        # http://127.0.0.1:8090/
 Or the demo with fake services and seeded history: `tools/run_demo.sh` (http://127.0.0.1:8190/, administrator token
 `demo-token-for-screenshots-only-0000`).
 
+
+### Services found automatically
+
+Set `SERVER_STATUS_DISCOVER_URL` to a JSON document of the form
+`{"services": [{"id": "...", "name": "...", "url": "https://...", "description": "..."}]}` and the page reads it every
+`SERVER_STATUS_DISCOVER_INTERVAL` seconds (default 900). Any listed site that `services.toml` does not already name
+(by id, or by the host of its `link` or `public_url`) is checked through its public address. If the document cannot be
+read, the last good list stays. The live deployment points it at the portfolio's `live.json`, which the portfolio
+build writes from the projects it links as live, so a new demo is monitored without editing this server.
+
 ## How it works
 
 - Services come first, failing ones on top. Each row says Up, Down or No recent data in words and with an icon.
