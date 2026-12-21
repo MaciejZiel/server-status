@@ -112,6 +112,8 @@ h2 { font-size: 1.125rem; font-weight: 650; }
 .svc-now.is-down { color: var(--down); font-weight: 550; }
 .svc-now.is-down b { color: var(--ink); font-weight: 600; }
 .empty { padding: 16px 0; color: var(--muted); border-top: 1px solid var(--line); }
+/* Until the first response: keeps the footer below the fold so it does not jump down when the list fills. */
+.svc-list .loading { min-height: 60svh; }
 
 /* History: one row per span. The bar is the signature of the page; a stretch without any check is
    hatched, so a gap can never pass for uptime. */
@@ -171,3 +173,12 @@ h2 { font-size: 1.125rem; font-weight: 650; }
 .login-msg { color: var(--down); font-size: .875rem; min-height: 1.3em; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .trace::after { animation: none !important; } }
+
+/* Narrow screens: the banner text, host line and services note arrive with the first
+   /api/status response and wrap here. Hold their room from the start so the page does
+   not jump when they fill in. */
+@media (max-width: 40rem) {
+  .status-line { flex-direction: column; align-items: flex-start; }
+  .host { min-height: calc(2lh + 26px); }
+  .section-note { flex-basis: 100%; min-height: 2lh; }
+}
