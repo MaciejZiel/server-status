@@ -22,8 +22,11 @@ from .store import Store
 log = logging.getLogger("server_status")
 
 
-def periodic(stop: threading.Event, interval: float, fn: Callable[[], object], name: str) -> threading.Thread:
+def periodic(
+    stop: threading.Event, interval: float, fn: Callable[[], object], name: str, first_after: float = 0
+) -> threading.Thread:
     def loop() -> None:
+        stop.wait(first_after)
         while not stop.is_set():
             try:
                 fn()
@@ -68,7 +71,8 @@ def main() -> int:
     stop = threading.Event()
     periodic(stop, settings.host_interval, sampler.sample, "host-sampler")
     if admin:
-        periodic(stop, HISTORY_INTERVAL, monitor.record, "process-history")
+        # Not before the first discovery: the services it finds would count as "Everything else".
+        periodic(stop, HISTORY_INTERVAL, monitor.record, "process-history", first_after=60)
     if settings.discover_url:
 
         def apply(services: tuple[ServiceConfig, ...]) -> None:

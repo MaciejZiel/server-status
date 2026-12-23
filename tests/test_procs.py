@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,9 @@ def _proc(argv: str | list[str], comm: str = "", cwd: str = HOME, pid: int = 10,
         (f"bash /home/me/services/run-reroute-api.sh {SECRET}", "run-reroute-api.sh"),
         (f"node server.js --secret {SECRET}", "server.js"),
         (f"env PASSWORD={SECRET} thing", "env"),
+        (f"node --token=ab12/{SECRET} server.js", "node"),
+        (f"python3 -cconnect/{SECRET}", "python3"),
+        (f"node https://x/{SECRET}", "node"),
         ([f"postgres: {SECRET} {SECRET} 127.0.0.1(5) idle"], "postgres connection"),
         (["postgres: me reroute 127.0.0.1(5) idle"], "postgres connection (reroute)"),
         (["postgres: checkpointer "], "postgres checkpointer"),
@@ -100,6 +104,11 @@ def test_groups_come_from_directory_script_and_parent() -> None:
     assert list(groups.values()) == [*expected, OTHER, OTHER, OTHER, OTHER]
 
 
+def test_the_longest_service_name_that_fits_a_run_script_wins() -> None:
+    procs = {1: _proc("bash run-plan-bot.sh", pid=1), 2: _proc("bash run-plan.sh", pid=2)}
+    assert group_processes(procs, ["plan", "plan-bot"], HOME) == {1: "plan-bot", 2: "plan"}
+
+
 # ---- reading /proc -------------------------------------------------------------------------------
 
 
@@ -116,7 +125,7 @@ class FakeProc(ProcFs):
     def now(self) -> float:
         return self.t
 
-    def memory(self, proc: Proc) -> Memory:
+    def memory(self, proc: Proc) -> Memory | None:
         self.rollups += 1
         return super().memory(proc)
 
@@ -186,6 +195,32 @@ def test_a_page_opened_late_averages_since_the_last_history_reading(fs: FakeProc
     monitor.record()
     fs.t += 100
     assert monitor.document()["cpu_window_s"] == 100
+
+
+def test_cpu_right_after_a_history_reading_uses_the_one_before(fs: FakeProc) -> None:
+    fs.add(10, "python -m app.collector", 10, 400, 100)
+    monitor = _monitor(fs)
+    monitor.record()
+    fs.t += 0.05
+    assert _row(monitor.document(), 10)["cpu"] is None  # nothing to compare with yet
+    fs.t += 300
+    fs.add(10, "python -m app.collector", 160, 400, 100)
+    monitor.record()
+    fs.t += 0.05
+    doc = monitor.document()
+    assert _row(doc, 10)["cpu"] == 50.0
+    assert doc["cpu_window_s"] == 300
+
+
+def test_a_process_that_ends_while_memory_is_read_is_left_out(fs: FakeProc) -> None:
+    fs.add(10, "python -m app.collector", 1, 400, 100)
+    fs.add(11, "python -m app.render", 1, 400, None)
+    gone = fs.processes()[11]
+    shutil.rmtree(fs.root / "11")
+    assert fs.memory(gone) is None
+    fs.processes = lambda: {**ProcFs.processes(fs), 11: gone}  # type: ignore[method-assign]
+    doc = _monitor(fs).document()
+    assert [p["pid"] for g in doc["groups"] for p in g["processes"]] == [10]
 
 
 def test_document_memory_kinds_and_host(fs: FakeProc) -> None:

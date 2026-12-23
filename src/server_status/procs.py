@@ -100,7 +100,7 @@ def _script(argv: tuple[str, ...]) -> tuple[str, str]:
         args.pop(0)
     if len(args) > 1 and args[0] == "-m" and _MODULE.fullmatch(args[1]):
         name, rest = args[1], args[2:]
-    elif args and _WORD.fullmatch(_base(args[0])):
+    elif args and not args[0].startswith("-") and "://" not in args[0] and _WORD.fullmatch(_base(args[0])):
         name, rest = _base(args[0]), args[1:]
     else:
         return "", ""
@@ -146,10 +146,12 @@ def _own_group(proc: Proc, service_ids: list[str], home: str) -> str | None:
     if proc.pid == os.getpid() or script in ("server_status", "run-status.sh"):
         return STATUS
     top = proc.cwd[len(home) + 1 :].split("/", 1)[0].lower() if proc.cwd.startswith(home + "/") else ""
-    for sid in service_ids:
-        if top == sid or re.match(rf"run-{re.escape(sid)}[-.]", script):
-            return sid
-    return None
+    if top in service_ids:
+        return top
+    # `plan` and `plan-bot`: the longest name that fits run-plan-bot.sh is the right one.
+    return max(
+        (s for s in service_ids if re.match(rf"run-{re.escape(s)}[-.]", script)), key=len, default=None
+    )
 
 
 def group_processes(procs: dict[int, Proc], service_ids: Iterable[str], home: str) -> dict[int, str]:
@@ -225,10 +227,16 @@ class ProcFs:
             rss=int(fields[21]) * self._page,
         )
 
-    def memory(self, proc: Proc) -> Memory:
+    def memory(self, proc: Proc) -> Memory | None:
+        """None: the process has ended since it was listed."""
+        base = self._root / str(proc.pid)
         try:
-            values = parse_kib((self._root / str(proc.pid) / "smaps_rollup").read_text())
+            values = parse_kib((base / "smaps_rollup").read_text())
+        except ProcessLookupError:
+            return None
         except OSError:
+            if not base.exists():
+                return None
             values = {}
         if "Pss" not in values:
             return Memory(proc.rss, None, pss=False)
@@ -270,7 +278,7 @@ class ProcessMonitor:
         self._store = store
         self._services = services
         self._fs = fs or ProcFs()
-        self._home = home or os.path.expanduser("~")
+        self._home = home or os.path.realpath(os.path.expanduser("~"))  # /proc gives resolved paths
         self._cores = cores or os.cpu_count()
         self._clock = clock
         self._lock = threading.Lock()
@@ -278,6 +286,7 @@ class ProcessMonitor:
         self._memory_at = float("-inf")
         self._cpu: dict[tuple[int, float], float] = {}
         self._cpu_at: float | None = None
+        self._cpu_before: tuple[dict[tuple[int, float], float], float | None] = ({}, None)
         self._doc: dict[str, Any] | None = None
         self._doc_at = 0.0
 
@@ -286,9 +295,14 @@ class ProcessMonitor:
             self._memory = {}
             self._memory_at = now
         # A process that appeared since the last full reading is read right away.
-        self._memory = {p.key: self._memory.get(p.key) or self._fs.memory(p) for p in procs.values()}
+        read = {pid: self._memory.get(p.key) or self._fs.memory(p) for pid, p in procs.items()}
+        for pid, memory in read.items():
+            if memory is None:
+                del procs[pid]  # ended meanwhile
+        self._memory = {procs[pid].key: memory for pid, memory in read.items() if memory}
 
     def _remember_cpu(self, procs: dict[int, Proc], now: float) -> None:
+        self._cpu_before = self._cpu, self._cpu_at
         self._cpu = {p.key: p.cpu_s for p in procs.values()}
         self._cpu_at = now
 
@@ -317,7 +331,10 @@ class ProcessMonitor:
         procs = self._fs.processes()
         self._read_memory(procs, now, MEMORY_INTERVAL)
         services = {s.id.lower(): s.name for s in self._services()}
-        window = now - self._cpu_at if self._cpu_at is not None else None
+        base, base_at = self._cpu, self._cpu_at
+        if base_at is not None and now - base_at < MIN_INTERVAL:
+            base, base_at = self._cpu_before  # a history reading just now: too short to measure
+        window = now - base_at if base_at is not None else None
         history = self._store.group_memory(self._clock(), HISTORY_WINDOW, HISTORY_POINTS)
 
         groups: dict[str, list[dict[str, Any]]] = {}
@@ -327,9 +344,7 @@ class ProcessMonitor:
             cpu = None
             if window:
                 # A process born inside the window used all of its CPU time inside it.
-                used = proc.cpu_s - self._cpu.get(
-                    proc.key, 0.0 if proc.started >= now - window else proc.cpu_s
-                )
+                used = proc.cpu_s - base.get(proc.key, 0.0 if proc.started >= now - window else proc.cpu_s)
                 cpu = round(100 * max(0.0, used) / window, 1)
             groups.setdefault(gid, []).append(
                 {
