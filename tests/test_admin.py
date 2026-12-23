@@ -59,6 +59,7 @@ def _start(admin: AdminAuth | None, base: str = "", trust_cf: bool = True) -> It
         admin=admin,
         build_admin=builder.build_admin,
         trust_cf_connecting_ip=trust_cf,
+        build_processes=lambda: {"groups": [{"id": "x", "name": "PROCESS-DATA"}]},
     )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield "127.0.0.1", server.server_address[1]
@@ -176,6 +177,24 @@ def test_admin_without_cookie_is_401_or_redirect(addr: tuple[str, int]) -> None:
     assert headers["location"] == "/admin/login"
     assert _req(addr, "/admin", headers={"Cookie": f"{COOKIE_NAME}=forged"})[0] == 303
     assert _req(addr, "/api/admin/status", headers={"Cookie": f"{COOKIE_NAME}=forged"})[0] == 401
+
+
+def test_processes_need_a_login(addr: tuple[str, int], addr_disabled: tuple[str, int]) -> None:
+    path = "/api/admin/processes"
+    for sent in ({}, {"Cookie": f"{COOKIE_NAME}=forged"}):
+        for method in ("GET", "HEAD"):
+            status, _, body = _req(addr, path, method, headers=sent)
+            assert status == 401
+            assert b"PROCESS-DATA" not in body
+    assert _req(addr_disabled, path)[0] == 404
+    cookie = _cookie(addr)
+    status, headers, body = _req(addr, path, headers=cookie)
+    assert (status, headers["cache-control"]) == (200, "no-store")
+    assert json.loads(body)["groups"][0]["name"] == "PROCESS-DATA"
+    for public in ("/", "/api/status", "/api/processes"):
+        assert b"PROCESS-DATA" not in _req(addr, public, headers=cookie)[2]
+    _req(addr, "/admin/logout", "POST", {}, cookie)
+    assert _req(addr, path, headers=cookie)[0] == 401
 
 
 def test_login_page_allows_its_own_form_only(addr: tuple[str, int]) -> None:

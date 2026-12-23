@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Administrator view: a process table with memory (PSS), swap, CPU, threads and running time per service and per
+  process, and a 24 h memory line per service (`/api/admin/processes`, login required).
 - A heart trace beside the banner: steady when all services are up, irregular when some are down, a flatline
   when all are, slow and dimmed when they are switched off on purpose, dotted without data. Decorative; it follows the
   banner state only and is drawn once, without motion, under `prefers-reduced-motion`.
@@ -12,6 +14,7 @@
   `planned` and `scheduled_level`. A window declared after it began is marked `marked_afterwards`.
 
 ### Changed
+- The page no longer shows the description under each service name (it stays in the JSON).
 - A failed check is retried once after 3 s; only the second result is stored.
 - Bar segments in the JSON are objects (`checks`, `failed`, `level`, `coverage`) instead of a pass ratio. The level
   comes from failure counts; `coverage` is the share of the segment that checks observed.

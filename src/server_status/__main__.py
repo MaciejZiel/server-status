@@ -14,6 +14,7 @@ from .checker import Checker
 from .config import ConfigError, ServiceConfig, env_setting, load_settings
 from .discover import Discovery
 from .host import HostSampler
+from .procs import HISTORY_INTERVAL, ProcessMonitor
 from .server import make_server
 from .status import StatusBuilder
 from .store import Store
@@ -21,8 +22,11 @@ from .store import Store
 log = logging.getLogger("server_status")
 
 
-def periodic(stop: threading.Event, interval: float, fn: Callable[[], object], name: str) -> threading.Thread:
+def periodic(
+    stop: threading.Event, interval: float, fn: Callable[[], object], name: str, first_after: float = 0
+) -> threading.Thread:
     def loop() -> None:
+        stop.wait(first_after)
         while not stop.is_set():
             try:
                 fn()
@@ -51,6 +55,7 @@ def main() -> int:
         settings.title, sampler, checker, store, settings.check_interval, downtime=settings.downtime
     )
     admin = AdminAuth.from_token(os.environ.get("SERVER_STATUS_ADMIN_TOKEN"))
+    monitor = ProcessMonitor(store, lambda: checker.services)
     server = make_server(
         settings.host,
         settings.port,
@@ -60,10 +65,14 @@ def main() -> int:
         admin=admin,
         build_admin=builder.build_admin,
         trust_cf_connecting_ip=settings.trust_cf_connecting_ip,
+        build_processes=monitor.document,
     )
 
     stop = threading.Event()
     periodic(stop, settings.host_interval, sampler.sample, "host-sampler")
+    if admin:
+        # Not before the first discovery: the services it finds would count as "Everything else".
+        periodic(stop, HISTORY_INTERVAL, monitor.record, "process-history", first_after=60)
     if settings.discover_url:
 
         def apply(services: tuple[ServiceConfig, ...]) -> None:
