@@ -29,6 +29,16 @@ OUTAGES = [
     ("reroute", 120, 6, "HTTP 503"),
     ("undercut", 3, 3 * 60, "public URL: HTTP 502"),  # still down
 ]
+# process group -> typical memory in MiB, for the 24 h lines of the administrator view
+GROUPS = {
+    "reroute": 350,
+    "undercut": 350,
+    "contrail": 73,
+    "plan-bot": 39,
+    "_postgres": 117,
+    "_tunnel": 43,
+    "_status": 18,
+}
 SERVER_OFF = (54, 4)  # hours ago, hours long: nothing is recorded for any service
 
 
@@ -55,6 +65,15 @@ def main(path: str) -> None:
                 rows.append((sid, t, int(not error), latency, error))
         t += INTERVAL
     with sqlite3.connect(path) as db:
+        db.executemany(
+            "INSERT INTO group_memory(ts, grp, bytes) VALUES (?,?,?)",
+            [
+                (now - i * 1800, group, int(mib * 1048576 * rng.uniform(0.8, 1.05)))
+                for group, mib in GROUPS.items()
+                for i in range(48)
+                if not 20 <= i < 24  # two hours without readings
+            ],
+        )
         db.executemany("INSERT INTO checks(service, ts, ok, latency_ms, error) VALUES (?,?,?,?,?)", rows)
 
 

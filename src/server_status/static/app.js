@@ -248,7 +248,6 @@
       } else { name.textContent = s.name; }
       head.append(name, state);
       info.append(head);
-      if (s.description) info.append(h("p", "svc-desc", s.description));
       info.append(current(s, generatedAt));
       row.append(info, history("24h", s, generatedAt), history("7d", s, generatedAt));
       return row;
@@ -505,6 +504,129 @@
     banner.replaceChildren(icon(state), h("span", "", text));
   }
 
+  // ---- processes (administrator view) -------------------------------------------
+  const MIB = 1048576;
+  const mib = (b) => (b == null ? NA : b === 0 ? "0" : b >= 1024 * MIB ? `${(b / (1024 * MIB)).toFixed(2)} GiB`
+    : b >= 10 * MIB ? `${Math.round(b / MIB)} MiB` : `${(b / MIB).toFixed(1)} MiB`);
+  const cpuText = (p) => (p == null ? "\u2026" : `${p.toFixed(1)}%`);
+  const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const openGroups = new Set();
+  let sortBy = "memory", procData = null;
+
+  // One small line per group: 24 h of memory from zero to its own peak, broken where nothing was recorded.
+  function spark(points) {
+    const known = (points || []).filter((v) => v != null);
+    if (known.length < 2) return null;
+    const W = 96, H = 20, top = Math.max(...known), step = W / (points.length - 1);
+    let d = "", pen = false;
+    points.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      d += `${pen ? "L" : "M"}${(i * step).toFixed(1)} ${(H - 1 - (v / top) * (H - 2)).toFixed(1)}`;
+      if (!pen && points[i + 1] == null) d += "h.01"; // a lone reading is a dot
+      pen = true;
+    });
+    const svg = document.createElementNS(SVG, "svg");
+    const text = `Last 24 h: ${mib(Math.min(...known))} to ${mib(top)}`;
+    for (const [k, v] of Object.entries({ viewBox: `0 0 ${W} ${H}`, class: "spark", role: "img", "aria-label": text })) {
+      svg.setAttribute(k, v);
+    }
+    const title = document.createElementNS(SVG, "title"), path = document.createElementNS(SVG, "path");
+    title.textContent = text;
+    path.setAttribute("d", d);
+    svg.append(title, path);
+    return svg;
+  }
+
+  function procRow(item, total, first) {
+    const tr = h("tr", item.processes ? "proc-group" : "proc");
+    const running = item.running_s == null ? "" : duration(item.running_s);
+    const share = item.memory != null && total ? `${(100 * item.memory / total).toFixed(1)}%` : NA;
+    const name = h("th", "", null, { scope: "row" });
+    name.append(first);
+    // Shown on narrow screens only, where these columns are hidden.
+    name.append(h("span", "proc-more num", [`${share} of RAM`, `swap ${mib(item.swap)}`,
+      count(item.threads, "thread"), running].filter(Boolean).join(" \u00b7 ")));
+    const line = h("td", "wide");
+    const drawn = item.processes && spark(item.history);
+    if (drawn) line.append(drawn);
+    tr.append(name, h("td", "num", `${mib(item.memory)}${item.pss ? "" : " RSS"}`), h("td", "num wide", share),
+      h("td", "num wide", mib(item.swap)), h("td", "num", cpuText(item.cpu)), h("td", "num wide", item.threads),
+      h("td", "num wide", running), line);
+    return tr;
+  }
+
+  function renderProcesses() {
+    const { groups, host, cores, cpu_window_s: span } = procData;
+    const total = host && host.total;
+    const sum = (rows, key) => rows.reduce((acc, r) => (r[key] == null ? acc : (acc || 0) + r[key]), null);
+    const order = (a, b) => (b[sortBy] ?? -1) - (a[sortBy] ?? -1) || b.memory - a.memory;
+    const rows = groups.map((g) => ({
+      ...g, processes: [...g.processes].sort(order), pss: g.processes.every((p) => p.pss),
+      memory: sum(g.processes, "memory"), swap: sum(g.processes, "swap"),
+      cpu: sum(g.processes, "cpu"), threads: sum(g.processes, "threads"),
+    })).sort(order);
+
+    const focused = document.activeElement && document.activeElement.dataset.key;
+    const table = h("table", "proc-table");
+    const head = h("tr");
+    const column = (label, key, cls) => {
+      const th = h("th", cls || "", key ? null : label, { scope: "col" });
+      if (key) {
+        const button = h("button", "sort", label, { type: "button", "data-key": `sort-${key}` });
+        button.addEventListener("click", () => { sortBy = key; renderProcesses(); });
+        if (sortBy === key) th.setAttribute("aria-sort", "descending");
+        th.append(button);
+      }
+      head.append(th);
+    };
+    column("Process"); column("Memory", "memory"); column("Share", null, "wide"); column("Swap", null, "wide");
+    column("CPU", "cpu"); column("Threads", null, "wide"); column("Running", null, "wide");
+    column("Memory, 24 h", null, "wide");
+    const thead = h("thead");
+    thead.append(head);
+    const body = h("tbody");
+    for (const g of rows) {
+      const open = openGroups.has(g.id);
+      const toggle = h("button", "proc-toggle", null,
+        { type: "button", "aria-expanded": String(open), "data-key": `group-${g.id}` });
+      toggle.append(h("span", "", g.name), h("span", "proc-count num", `${g.processes.length} process${g.processes.length === 1 ? "" : "es"}`));
+      toggle.addEventListener("click", () => {
+        if (open) openGroups.delete(g.id); else openGroups.add(g.id);
+        renderProcesses();
+      });
+      body.append(procRow(g, total, toggle));
+      if (open) for (const p of g.processes) body.append(procRow(p, total, h("span", "proc-name", p.name, { title: `pid ${p.pid}` })));
+    }
+    table.append(thead, body);
+    $("procs").replaceChildren(table);
+    const again = focused && [...table.querySelectorAll("button")].find((b) => b.dataset.key === focused);
+    if (again) again.focus({ preventScroll: true }); // the table is rebuilt every 15 s
+
+    $("procs-host").textContent = !host ? "" : [`${mib(host.available)} of ${mib(host.total)} memory available`,
+      host.swap_total ? `swap ${mib(host.swap_used)} of ${mib(host.swap_total)} used` : ""].filter(Boolean).join(", ");
+    const everyPss = rows.every((g) => g.pss);
+    $("procs-note").textContent = [
+      everyPss ? "Memory is PSS: shared pages are split between the processes using them, so rows add up."
+        : "Memory is PSS where readable. RSS counts shared pages in every process, so those sums are too high.",
+      `CPU: 100% is one core${cores ? ` of ${cores}` : ""}${span ? `, average of the last ${span < 90 ? `${span} s` : duration(span)}` : ", measuring"}.`,
+      "The system's own processes are not readable and not listed.",
+    ].join(" ");
+  }
+
+  async function refreshProcesses() {
+    if (!$("procs")) return;
+    try {
+      const res = await fetch("api/admin/processes", { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      procData = await res.json();
+      renderProcesses();
+      $("procs").classList.remove("is-old");
+    } catch (_) {
+      if (!procData) $("procs").replaceChildren(h("p", "empty", "Cannot read the processes. Retrying."));
+      $("procs").classList.add("is-old");
+    }
+  }
+
   let lastGood = null;
   async function refresh() {
     try {
@@ -528,7 +650,9 @@
         : `Retrying every ${REFRESH_MS / 1000} s.`;
     }
   }
+  const refreshAll = () => { if (!document.hidden) { refresh(); refreshProcesses(); } };
   refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  refreshProcesses();
+  setInterval(refreshAll, REFRESH_MS);
+  document.addEventListener("visibilitychange", refreshAll);
 })();

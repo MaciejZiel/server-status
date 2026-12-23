@@ -106,7 +106,6 @@ h2 { font-size: 1.125rem; font-weight: 650; }
 .svc-name { font-size: 1.125rem; font-weight: 650; line-height: 1.3; }
 .state { display: inline-flex; align-items: center; gap: 5px; font-size: .875rem; font-weight: 600; color: var(--state); }
 .state .icon { align-self: center; }
-.svc-desc { color: var(--muted); font-size: .875rem; }
 .svc-now { font-size: .875rem; color: var(--muted); margin-top: 4px; }
 .svc-now b { color: var(--ink); font-weight: 600; }
 .svc-now.is-down { color: var(--down); font-weight: 550; }
@@ -155,10 +154,50 @@ h2 { font-size: 1.125rem; font-weight: 650; }
 
 /* ---- administrator host list ---------------------------------------------- */
 .host-detail { margin-top: 16px; }
-.host-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 12px 24px; margin: 8px 0 0; }
+.host-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 44%), 1fr)); gap: 12px 24px; margin: 8px 0 0; }
 .host-grid dt { font-size: .875rem; color: var(--muted); }
 .host-grid dd { margin: 0; font-weight: 600; }
 .host-grid dd.note { font-weight: 400; font-size: .875rem; color: var(--muted); }
+
+/* ---- administrator process table ------------------------------------------- */
+.procs { margin-top: 32px; }
+.procs-note { margin-top: 8px; max-width: 75ch; }
+.is-old { opacity: .55; }
+.proc-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.proc-table th, .proc-table td { padding: 8px 0 8px 16px; text-align: right; font-weight: 400; vertical-align: baseline; white-space: nowrap; }
+.proc-table th:first-child { padding-left: 0; text-align: left; width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.proc-table thead th { color: var(--muted); padding-block: 6px; }
+.proc-table tbody tr { border-top: 1px solid var(--line); }
+.proc-table tbody { border-bottom: 1px solid var(--line); }
+.proc-table .proc { border-top: 0; color: var(--muted); }
+.proc-table .proc > * { padding-block: 3px; }
+.proc-table .proc:has(+ .proc-group) > *, .proc-table .proc:last-child > * { padding-bottom: 10px; }
+.proc-table .proc > th { padding-left: 18px; }
+.proc-group td:nth-child(2), .proc-group td:nth-child(5) { font-weight: 600; }
+.sort, .proc-toggle { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.sort { padding: 6px 0; margin: -6px 0; }
+.sort:hover { color: var(--ink); }
+[aria-sort] .sort { color: var(--ink); font-weight: 600; }
+[aria-sort] .sort::after { content: " \2193"; }
+.proc-toggle { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 8px 0; margin: -8px 0; text-align: left; font-size: 1rem; font-weight: 600; }
+.proc-toggle::before {
+  content: ""; flex: none; width: 6px; height: 6px; margin: 0 2px; align-self: center;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.proc-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+.proc-toggle:hover span:first-child { text-decoration: underline; text-decoration-color: var(--hatch); text-underline-offset: .2em; }
+.proc-count { white-space: nowrap; color: var(--muted); font-size: .875rem; font-weight: 400; }
+.proc-more { display: none; color: var(--muted); }
+.proc-table td:last-child { vertical-align: middle; }
+.spark { display: block; width: 96px; height: 20px; margin-left: auto; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+@media (max-width: 52rem) {
+  .proc-table .wide { display: none; }
+  .proc-table th, .proc-table td { padding-left: 12px; }
+  /* Runs on under the number columns, which only fill the first line of a row. */
+  .proc-more { display: block; width: calc(100vw - 52px); margin-right: calc(52px - 100vw); }
+  .proc-group .proc-more { padding-left: 18px; }
+  .proc-toggle { min-height: 44px; margin-block: -10px -6px; }
+}
 
 /* ---- footer, login ------------------------------------------------------------ */
 .foot { display: grid; gap: 4px; margin-top: 32px; color: var(--muted); font-size: .875rem; max-width: 65ch; }

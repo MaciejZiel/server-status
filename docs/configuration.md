@@ -58,5 +58,5 @@ Names from before the rename to server-status are still read for one release, wi
 | `/` | The page |
 | `/api/status` | The JSON the page polls (`Cache-Control: public, max-age=5`) |
 | `/healthz` | Liveness probe |
-| `/admin`, `/admin/login`, `/admin/logout`, `/api/admin/status` | Administrator view; 404 when no token is set |
+| `/admin`, `/admin/login`, `/admin/logout`, `/api/admin/status`, `/api/admin/processes` | Administrator view; 404 when no token is set |
 | `/static/*`, `/favicon.ico`, `/apple-touch-icon.png` | Own CSS, JS and icons |

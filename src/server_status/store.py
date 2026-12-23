@@ -49,6 +49,11 @@ class Store:
                 "CREATE TABLE IF NOT EXISTS downtime ("
                 "service TEXT NOT NULL, start REAL NOT NULL, until REAL, declared_at REAL NOT NULL)"
             )
+            # Memory per process group for the administrator view, one day of it.
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS group_memory ("
+                "ts REAL NOT NULL, grp TEXT NOT NULL, bytes INTEGER NOT NULL)"
+            )
             self._db.commit()
 
     def close(self) -> None:
@@ -68,6 +73,30 @@ class Store:
             cur = self._db.execute("DELETE FROM checks WHERE ts < ?", (now - retention_days * DAY,))
             self._db.commit()
             return cur.rowcount
+
+    def record_group_memory(self, ts: float, totals: dict[str, int], keep_from: float) -> None:
+        """Add one reading per group and drop everything older than `keep_from`."""
+        with self._lock:
+            self._db.execute("DELETE FROM group_memory WHERE ts < ?", (keep_from,))
+            self._db.executemany(
+                "INSERT INTO group_memory(ts, grp, bytes) VALUES (?,?,?)",
+                [(ts, group, value) for group, value in totals.items()],
+            )
+            self._db.commit()
+
+    def group_memory(self, now: float, window: float, count: int) -> dict[str, list[int | None]]:
+        """Average bytes per equal time bucket for each group, None where nothing was recorded."""
+        start, size = now - window, window / count
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT grp, MIN(CAST((ts - ?) / ? AS INTEGER), ?) AS b, AVG(bytes) FROM group_memory "
+                "WHERE ts >= ? AND ts <= ? GROUP BY grp, b",
+                (start, size, count - 1, start, now),
+            ).fetchall()
+        result: dict[str, list[int | None]] = {}
+        for group, b, value in rows:
+            result.setdefault(group, [None] * count)[int(b)] = round(value)
+        return result
 
     def latest(self, service: str) -> CheckRow | None:
         with self._lock:

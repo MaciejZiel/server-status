@@ -116,14 +116,17 @@ def make_server(
     admin: AdminAuth | None = None,
     build_admin: Callable[[], dict[str, Any]] | None = None,
     trust_cf_connecting_ip: bool = False,
+    build_processes: Callable[[], dict[str, Any]] | None = None,
 ) -> StatusHTTPServer:
     """`admin` and `build_admin` together switch the administrator view on; without them it is a 404.
 
     `trust_cf_connecting_ip`: key the login limit on Cloudflare's visitor header (see client_key).
     """
     api = CachedJson(build)
-    admin_api = CachedJson(build_admin) if admin and build_admin else None
-    admin_enabled = admin_api is not None
+    admin_api = {"/api/admin/status": CachedJson(build_admin)} if admin and build_admin else {}
+    if admin_api and build_processes:
+        admin_api["/api/admin/processes"] = CachedJson(build_processes)
+    admin_enabled = bool(admin_api)
     assets = {name: (STATIC_DIR / name).read_bytes() for name in STATIC_FILES}
     # A content hash in the asset URLs: a browser or CDN that cached an older app.js or app.css
     # under the same address would otherwise keep running it for hours after a deploy.
@@ -218,12 +221,12 @@ def make_server(
                     self._admin_send(200, page, CONTENT_TYPES[".html"], head)
                 else:
                     self._redirect("/admin/login")
-            elif path == "/api/admin/status":
+            elif path in admin_api:
                 if not authed:
                     self._admin_send(401, b"authentication required\n", "text/plain; charset=utf-8", head)
                     return
                 try:
-                    body = admin_api.get() if admin_api else b"{}"
+                    body = admin_api[path].get()
                 except Exception:
                     log.exception("building the administrator document failed")
                     self._admin_send(503, b"status unavailable\n", "text/plain; charset=utf-8", head)

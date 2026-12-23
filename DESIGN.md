@@ -44,6 +44,9 @@ Weights 400 / 550-600 / 650. Every number uses tabular figures. Sentence case ev
   three-column grid (service, 24 h, 7 d) with column labels above and one shared time axis below.
   Narrower, the bars stack under the service and the axis appears under the first row only.
 
+- Administrator process table: one table, groups as rows that open to their processes, sorted by memory or CPU from
+  the column heading. Below 52rem only name, memory and CPU stay as columns; the rest moves under the name.
+
 ## Uptime bar (the signature)
 
 24 hourly or 28 six-hour segments. Colour = what the checks saw (up, partial, down). Filled height =

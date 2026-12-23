@@ -129,7 +129,7 @@ A login-protected page with every figure the sampler collects (exact bytes, core
 and the full text of failed checks. It is off unless `SERVER_STATUS_ADMIN_TOKEN` is set to at least 24 characters;
 without it `/admin` and `/api/admin/*` answer 404.
 
-<img src="docs/screenshots/admin-dark.png" width="520" alt="The administrator view: a grid with uptime, CPU, memory, storage, power, temperature, load and network, above the same service list">
+<img src="docs/screenshots/admin-dark.png" width="520" alt="The administrator view: a grid with uptime, CPU, memory, storage, power, temperature, load and network, above the same service list and a table of processes grouped by service">
 
 - `/admin/login` takes the token (POST over HTTPS, compared with `hmac.compare_digest`, never logged or echoed) and
   sets a random session id in a `__Secure-ss_admin` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, 12 hours).
@@ -137,8 +137,24 @@ without it `/admin` and `/api/admin/*` answer 404.
 - Login attempts are limited to 5 per 5 minutes per visitor (IPv6 per /64), then 429 with `Retry-After`. The visitor
   is the socket address, or `CF-Connecting-IP` when `SERVER_STATUS_TRUST_CF_CONNECTING_IP=yes` and the request comes
   from loopback. See [Self-hosting on Termux](#self-hosting-on-termux) for when to set it.
-- `/api/admin/status` returns the same data as JSON. Both send `Cache-Control: no-store`. `POST /admin/logout` ends
+- A process table shows what each service, PostgreSQL, the tunnel and the page itself use: memory (PSS), swap, CPU,
+  threads and running time. A row opens to its processes. See [Processes](#processes).
+- `/api/admin/status` returns the same data as JSON, `/api/admin/processes` the process table. Both send `Cache-Control: no-store`. `POST /admin/logout` ends
   the session.
+
+### Processes
+
+- A process belongs to a service when its working directory is `~/<service id>/...` or it was started by
+  `run-<service id>*.sh`; otherwise it takes its parent's group.
+- Memory is PSS from `/proc/<pid>/smaps_rollup`: a shared page is split between the processes using it, so rows add up
+  even for PostgreSQL. Where PSS is not readable the row shows RSS and says so.
+- CPU is the change in CPU time between two samples; 100 % is one core.
+- Without root only processes of the same Android user are visible, so the system's own are missing. CPU of a process
+  that started and ended between two samples is not counted.
+- Command lines can hold secrets, so the browser only gets a program, script or module name (`procs.safe_name()`).
+- Nothing is sampled for the table while no administrator page is visible, apart from one reading every 5 minutes for
+  the 24 h memory line (one day is kept). On the Pixel 6 with about 95 processes a CPU sample costs 25 ms of one core, and
+  the memory reading, at most once a minute, 350 ms.
 
 Generate the token on the server and keep it out of the repository:
 
